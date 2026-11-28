@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -35,8 +36,7 @@ func fakeRegistry(t *testing.T, challenge func(host string) string, tokenOK func
 }
 
 func TestTestLogin(t *testing.T) {
-	neverRegistry = func(string) string { return "" } // the fake registries run on 127.0.0.1
-	t.Cleanup(func() { neverRegistry = NeverRegistry })
+	allowLocal(t) // the fake registries run on 127.0.0.1
 	var scope string
 	bearer := func(host string) string {
 		return `Bearer realm="https://` + host + `/jwt/auth",service="container_registry"`
@@ -115,8 +115,7 @@ func TestTestLoginRefusesLocalHosts(t *testing.T) {
 // GitLab logs in on its web host (/jwt/auth), not the registry host: behind a VPN / ziti that host can be
 // unreachable while the registry answers. The message must name the login host, not blame the password.
 func TestTestLoginRealmUnreachable(t *testing.T) {
-	neverRegistry = func(string) string { return "" }
-	t.Cleanup(func() { neverRegistry = NeverRegistry })
+	allowLocal(t) // the fake registries run on 127.0.0.1
 	srv, host := fakeRegistry(t, func(string) string {
 		return `Bearer realm="https://gitlab.owl-no-such-host.invalid/jwt/auth",service="container_registry"`
 	}, func(*http.Request) bool { return true })
@@ -165,8 +164,7 @@ func TestExpiringOncePerLogin(t *testing.T) {
 // A token endpoint hands out a token for any valid login, also for a repository the login can't read
 // (GitLab: an empty "access" list). With a repository, Test checks the token's access claim.
 func TestTestLoginChecksReadAccess(t *testing.T) {
-	neverRegistry = func(string) string { return "" }
-	t.Cleanup(func() { neverRegistry = NeverRegistry })
+	allowLocal(t) // the fake registries run on 127.0.0.1
 	jwt := func(access string) string {
 		enc := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 		return enc(`{"alg":"none"}`) + "." + enc(`{"access":`+access+`}`) + ".sig"
@@ -204,5 +202,48 @@ func TestTestLoginChecksReadAccess(t *testing.T) {
 	}
 	if r := TestLogin(ctx, srv.Client(), c, ""); r.Outcome != LoginOK || !strings.Contains(r.Message, "not checked") {
 		t.Fatalf("no repository: %+v", r)
+	}
+}
+
+func allowLocal(t *testing.T) {
+	neverRegistry, dialGuard = func(string) string { return "" }, nil
+	t.Cleanup(func() { neverRegistry, dialGuard = NeverRegistry, neverIP })
+}
+
+// Security follow-up: a name that passes the name check but resolves to a local or metadata address
+// (e.g. *.nip.io → 169.254.169.254) is refused when Test connects — the password is never sent there. The
+// connection goes to the address that was checked (no second lookup to rebind).
+func TestTestLoginRefusesLocalAddress(t *testing.T) {
+	neverRegistry = func(string) string { return "" } // only the name check is off: the dial guard stays on
+	t.Cleanup(func() { neverRegistry = NeverRegistry })
+	var hit atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit.Store(true) }))
+	t.Cleanup(srv.Close)
+	_, port, _ := strings.Cut(strings.TrimPrefix(srv.URL, "https://"), ":")
+	for _, prefix := range []string{"localhost:" + port + "/x", strings.TrimPrefix(srv.URL, "https://")} {
+		r := TestLogin(context.Background(), srv.Client(), Credential{Prefix: prefix, Username: "u", Password: "pw"}, "")
+		if r.Outcome != LoginUnexpected || !strings.Contains(r.Message, "resolves to a local, link-local or metadata address") || hit.Load() {
+			t.Fatalf("%s: %+v (request reached the server: %v)", prefix, r, hit.Load())
+		}
+	}
+}
+
+// Review: a registry the operator configured (env / file) is trusted by Test like by the scan proxy, even
+// when its name resolves to a local address.
+func TestTestLoginTrustedHost(t *testing.T) {
+	neverRegistry = func(string) string { return "" }
+	t.Cleanup(func() { neverRegistry = NeverRegistry })
+	srv, host := fakeRegistry(t, func(string) string { return `Basic realm="r"` }, func(*http.Request) bool { return true })
+	_, port, _ := strings.Cut(host, ":")
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig.InsecureSkipVerify = true // the test certificate doesn't name "localhost"
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	c := Credential{Prefix: "localhost:" + port, Username: "u", Password: "pw", Trusted: true}
+	if r := TestLogin(context.Background(), client, c, ""); r.Outcome != LoginOK {
+		t.Fatalf("trusted host: %+v", r)
+	}
+	c.Trusted = false
+	if r := TestLogin(context.Background(), client, c, ""); r.Outcome != LoginUnexpected {
+		t.Fatalf("untrusted local host: %+v", r)
 	}
 }

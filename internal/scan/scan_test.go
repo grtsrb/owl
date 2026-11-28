@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -474,6 +476,64 @@ func TestClassifyNetwork(t *testing.T) {
 		if err := classify(stderr, other); err.Error() != want || strings.Contains(err.Error(), "scope=") {
 			t.Errorf("%q\n→ %v\nwant %s", stderr, err, want)
 		}
+	}
+}
+
+// Security follow-up: what a registry name resolves to is checked before a scan — a public name pointing at
+// the metadata service or loopback is refused; private and 100.64/10 (Ziti) addresses are fine.
+func TestCheckResolved(t *testing.T) {
+	zone := map[string][]string{
+		"reg.example.com":      {"10.20.0.5"},
+		"ziti.example.com":     {"100.64.0.3"},
+		"meta.nip.io":          {"169.254.169.254"},
+		"alibaba.example.com":  {"100.100.100.200"},
+		"loop.example.com":     {"127.0.0.1"},
+		"v6loop.example.com":   {"::1"},
+		"mixed.example.com":    {"10.0.0.1", "169.254.169.254"},
+		"mapped.example.com":   {"::ffff:127.0.0.1"},
+		"aws6meta.example.com": {"fd00:ec2::254"},
+	}
+	lookup := func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		ips, ok := zone[host]
+		if !ok {
+			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+		}
+		out := []netip.Addr{}
+		for _, ip := range ips {
+			out = append(out, netip.MustParseAddr(ip))
+		}
+		return out, nil
+	}
+	for host, bad := range map[string]bool{
+		"reg.example.com:5000": false, "ziti.example.com": false, "unknown.example.com": false,
+		"meta.nip.io": true, "alibaba.example.com": true, "loop.example.com:443": true, "v6loop.example.com": true,
+		"mixed.example.com": true, "mapped.example.com": true, "aws6meta.example.com": true,
+	} {
+		if why := CheckResolved(context.Background(), host, lookup); (why != "") != bad {
+			t.Errorf("%s: %q, refused want %v", host, why, bad)
+		}
+	}
+}
+
+// A refused host never reaches Trivy; the scan fails with the reason.
+func TestHostGuardBlocksScan(t *testing.T) {
+	a := Target{Digest: "sha256:" + strings.Repeat("e", 64), Ref: "meta.nip.io/x/y@sha256:" + strings.Repeat("e", 64), Repository: "meta.nip.io/x/y"}
+	h := newHarness(t, a)
+	h.m.HostGuard = func(_ context.Context, reg string) string {
+		if reg == "meta.nip.io" {
+			return "registry host meta.nip.io resolves to 169.254.169.254"
+		}
+		return ""
+	}
+	h.start(t)
+	waitFor(t, "scan attempt", func() bool { r := h.m.Results()[a.Digest]; return r != nil && r.Error != "" })
+	if r := h.m.Results()[a.Digest]; !strings.Contains(r.Error, "169.254.169.254") {
+		t.Fatalf("error = %q", r.Error)
+	}
+	h.sc.mu.Lock()
+	defer h.sc.mu.Unlock()
+	if len(h.sc.scanned) != 0 {
+		t.Fatalf("Trivy ran for a refused host: %v", h.sc.scanned)
 	}
 }
 

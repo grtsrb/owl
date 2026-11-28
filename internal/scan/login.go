@@ -6,17 +6,63 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
 )
 
-// neverRegistry is NeverRegistry (tests with a registry on 127.0.0.1 replace it).
-var neverRegistry = NeverRegistry
+// neverRegistry is NeverRegistry; dialGuard refuses the addresses Test may never connect to (neverIP).
+// Tests with a registry on 127.0.0.1 replace both.
+var (
+	neverRegistry = NeverRegistry
+	dialGuard     = neverIP
+)
+
+var errLocalAddress = errors.New("resolves to a local, link-local or metadata address")
+
+func errLocalAddressFor(host string) error { return fmt.Errorf("%s %w", host, errLocalAddress) }
+
+// guardedTransport is base (or the default transport) whose connections go only to addresses dialGuard
+// accepts: the name is resolved once, every address checked, and the connection made to a checked address
+// — a name can't answer differently in between (DNS rebinding). TLS still verifies the name. The proxy
+// from the environment (if any) is dialled as configured: it's the operator's, and it does the lookup.
+func guardedTransport(base http.RoundTripper, trustedHost string) http.RoundTripper {
+	t, ok := base.(*http.Transport)
+	if !ok || t == nil {
+		t = http.DefaultTransport.(*http.Transport)
+	}
+	t = t.Clone()
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil || dialGuard == nil || isProxyHost(host) || trustedHost != "" && strings.EqualFold(host, trustedHost) {
+			return d.DialContext(ctx, network, addr)
+		}
+		return dialChecked(ctx, nil, dialGuard, host, port)
+	}
+	return t
+}
+
+// isProxyHost: host is the HTTP(S) proxy from the environment.
+func isProxyHost(host string) bool {
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+		if v := os.Getenv(k); v != "" {
+			if !strings.Contains(v, "://") { // net/http accepts "proxy.corp:3128" too
+				v = "http://" + v
+			}
+			if u, err := url.Parse(v); err == nil && strings.EqualFold(u.Hostname(), host) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // Login results (Test in Settings → Registries).
 const (
@@ -53,6 +99,11 @@ func TestLogin(ctx context.Context, client *http.Client, c Credential, repo stri
 		client = &http.Client{Timeout: 20 * time.Second}
 	}
 	cl := *client
+	trusted := ""
+	if c.Trusted {
+		trusted = strings.Trim(hostOnly(host), "[]")
+	}
+	cl.Transport = guardedTransport(client.Transport, trusted)
 	cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("too many redirects")
@@ -120,7 +171,7 @@ func TestLogin(ctx context.Context, client *http.Client, c Credential, repo stri
 		r2, err := get(realm.String(), true)
 		if err != nil {
 			outcome, msg := classifyLogin(err, realm.Hostname())
-			if !strings.EqualFold(realm.Hostname(), strings.Split(host, ":")[0]) {
+			if !strings.EqualFold(realm.Hostname(), strings.Split(host, ":")[0]) && !errors.Is(err, errLocalAddress) {
 				// GitLab & co. log in on another host (/jwt/auth on the web host). Behind a VPN / ziti that host
 				// must be reachable too, or every pull looks like a wrong password.
 				msg = host + " answered, but its login service on " + realm.Hostname() + " didn't: " + msg +
@@ -232,6 +283,8 @@ func classifyLogin(err error, host string) (string, string) {
 	var cert *tls.CertificateVerificationError
 	var rec tls.RecordHeaderError
 	switch {
+	case errors.Is(err, errLocalAddress):
+		return LoginUnexpected, host + " resolves to a local, link-local or metadata address — never a registry, nothing was sent"
 	case errors.As(err, &dns):
 		return LoginDNS, "can't resolve " + host + " from the Owl server — check its DNS (VPN / ziti / split DNS)"
 	case errors.As(err, &cert), errors.As(err, &rec), strings.Contains(err.Error(), "tls:"), strings.Contains(err.Error(), "x509:"), strings.Contains(err.Error(), "HTTP response to HTTPS"):

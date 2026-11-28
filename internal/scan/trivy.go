@@ -58,6 +58,19 @@ var (
 type Trivy struct {
 	Bin      string // path to trivy
 	CacheDir string // DB + layer analysis cache (in the data volume)
+	// Proxy is Owl's scan proxy (Egress.Start), used when the environment names no proxy of its own.
+	Proxy string
+}
+
+// OperatorProxy: the server's environment names an HTTPS proxy — Trivy uses it, not Owl's Egress. Only
+// HTTPS_PROXY counts: registries are HTTPS, and an HTTP_PROXY alone would leave them unproxied.
+func OperatorProxy() bool {
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy"} {
+		if os.Getenv(k) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 const maxOutput = 64 << 20 // a JSON report bigger than this is refused
@@ -66,10 +79,17 @@ const maxOutput = 64 << 20 // a JSON report bigger than this is refused
 // key, GITHUB_TOKEN, SMTP password) never reach Trivy. Only proxy and CA settings pass through.
 func (t *Trivy) env(cred *Credential) []string {
 	env := []string{"HOME=" + t.CacheDir, "TMPDIR=" + filepath.Join(t.CacheDir, "tmp")}
+	owlProxy := t.Proxy != "" && !OperatorProxy()
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if owlProxy && !strings.HasPrefix(strings.ToUpper(k), "SSL_") { // only Owl's proxy; nothing may bypass it
+			continue
+		}
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
 		}
+	}
+	if owlProxy { // every connection through Owl's checked proxy (Egress)
+		env = append(env, "HTTPS_PROXY="+t.Proxy, "HTTP_PROXY="+t.Proxy)
 	}
 	if cred != nil { // env, never arguments: arguments are visible in ps
 		env = append(env, "TRIVY_USERNAME="+cred.Username, "TRIVY_PASSWORD="+cred.Password)
@@ -105,6 +125,13 @@ func (t *Trivy) run(ctx context.Context, cred *Credential, args ...string) ([]by
 // classify turns Trivy's stderr into a short error (the last meaningful line, never more than 300 chars).
 func classify(stderr string, err error) error {
 	low := strings.ToLower(stderr)
+	if i := strings.Index(stderr, refusedPrefix); i >= 0 && !authOrMissing(stderr, low) { // Owl's scan proxy said no
+		msg := stderr[i+len(refusedPrefix):]
+		if j := strings.IndexAny(msg, "\n\""); j >= 0 {
+			msg = msg[:j]
+		}
+		return errors.New("refused by Owl: " + strings.TrimSpace(msg) + " — never pulled from")
+	}
 	switch {
 	// Registry auth errors only: never bare "401" (digests and timestamps contain it) or "denied" (a local
 	// "permission denied" on the cache is not a login problem).
@@ -178,6 +205,15 @@ func netFailure(low string) bool {
 		}
 	}
 	return false
+}
+
+// authOrMissing: stderr is a registry login or not-found error (checked before a proxy refusal: the
+// registry controls part of the text and could echo the refusal prefix).
+func authOrMissing(stderr, low string) bool {
+	return strings.Contains(stderr, "UNAUTHORIZED") || strings.Contains(stderr, "DENIED") ||
+		strings.Contains(low, "401 unauthorized") || strings.Contains(low, "authentication required") ||
+		strings.Contains(low, "requested access to the resource is denied") || strings.Contains(low, "403 forbidden") ||
+		strings.Contains(low, "manifest_unknown") || strings.Contains(low, "manifest unknown") || strings.Contains(low, "name_unknown")
 }
 
 // UpdateDB downloads the vulnerability DB and the Java DB (from Trivy's default source, mirror.gcr.io).

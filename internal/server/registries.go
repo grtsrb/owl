@@ -612,7 +612,10 @@ func (s *Server) testRegistry(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	res := loginTest{LoginResult: loginTester(ctx, creds[i], repo), Prefix: p, key: key}
+	c := creds[i]
+	host, _, _ := strings.Cut(c.Prefix, "/")
+	c.Trusted = s.TrustedRegistry(host)
+	res := loginTest{LoginResult: loginTester(ctx, c, repo), Prefix: p, key: key}
 	if s.Registries != nil {
 		s.Registries.mu.Lock()
 		if s.Registries.tests == nil {

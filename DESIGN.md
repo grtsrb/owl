@@ -575,6 +575,13 @@ Then, only if needed: scanning of host-only images (see "Docker hosts"). GuardDu
   could name any host. Registries that are IP literals, `localhost` or metadata names are refused unless
   configured (`OWL_INTERNAL_REGISTRIES`, credential prefixes); hostnames resolving to private IPs stay allowed
   (in-house registries). Node architecture is accepted only from a known list.
+  Since 2026-11-28 (security follow-up + its review) **Trivy reaches the network only through `scan.Egress`**,
+  a CONNECT-only proxy on 127.0.0.1 (HTTPS_PROXY/HTTP_PROXY in Trivy's env): each tunnel's host is resolved
+  once, refused if any address is loopback/link-local/unspecified/multicast/metadata (`neverIP`), and dialled
+  at a checked address — covers the registry, token realms, redirects and rebinding, fails closed on lookup
+  errors. Env and file hosts are trusted (`HostListed`); private and 100.64/10 allowed. A pre-check before
+  each scan (`Manager.HostGuard` → `CheckResolved`) gives the reason without starting Trivy. Test dials the
+  same way (`dialChecked`). An operator proxy in the server's env replaces Egress (logged: it must filter).
 - **Platform**: kubelet image IDs usually point at a multi-arch index; the server (arm64 on t4g) would scan its
   own architecture. Each cluster stores its nodes' most common architecture (`clusters.node_arch`), and a
   digest is scanned with `--platform linux/<arch>` of the first cluster that runs it.

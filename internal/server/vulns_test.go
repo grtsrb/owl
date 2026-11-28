@@ -367,3 +367,24 @@ func TestVulnRolloutDigests(t *testing.T) {
 	}
 	t.Error("the new digest wasn't scanned after a push without template changes")
 }
+
+// Security follow-up: registries named by agents (or added in the UI) are checked for what they resolve to;
+// the operator's own env / file hosts are trusted as configured.
+func TestScanHostGuard(t *testing.T) {
+	_, _, s, _ := setupVulns(t) // OWL_INTERNAL_REGISTRIES: registry.gitlab.example.com
+	s.Registries = &RegistryCreds{File: scan.Credentials{{Prefix: "file.example.com/team", Username: "u", Password: "p", FromFile: true}}}
+	looked := []string{}
+	scanLookup = func(_ context.Context, reg string) string { looked = append(looked, reg); return "refused " + reg }
+	t.Cleanup(func() {
+		scanLookup = func(ctx context.Context, r string) string { return scan.CheckResolved(ctx, r, nil) }
+	})
+	ctx := context.Background()
+	for reg, refused := range map[string]bool{"registry.gitlab.example.com": false, "registry.gitlab.example.com:5000": false, "file.example.com": false, "file.example.com:443": false, "meta.nip.io": true, "ui-added.example.com": true} {
+		if why := s.ScanHostGuard(ctx, reg); (why != "") != refused {
+			t.Errorf("%s: %q", reg, why)
+		}
+	}
+	if len(looked) != 2 {
+		t.Errorf("looked up %v, want only the untrusted two", looked)
+	}
+}

@@ -128,6 +128,25 @@ What Owl can see, what it stores and sends, and how to run it safely.
   loopback, link-local and metadata addresses) or has a registry login;
   such images show as *not scannable*. Registry logins only go to the host in their own prefix (and, for
   **Test**, to the token endpoint that registry names — never an IP-address, local or metadata one).
+- **What a name resolves to is checked too.** Trivy reaches the network only through a small proxy inside
+  the Owl server (loopback, HTTPS `CONNECT` only). For every connection Trivy makes — the registry, the token
+  endpoint the registry names, blob redirects, the vulnerability DB download — the proxy resolves the host
+  once, refuses it if any address is loopback, link-local, unspecified, multicast or a cloud metadata /
+  host-agent address (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `168.63.129.16`,
+  `192.0.0.192`), and connects to the address it checked — so a public name pointing there (e.g. `*.nip.io`)
+  or answering differently the second time (DNS rebinding) gets nowhere. The scan fails with *refused by
+  Owl: …*. Private addresses and `100.64.0.0/10` (OpenZiti, Tailscale) stay allowed; hosts in
+  `OWL_INTERNAL_REGISTRIES` and `OWL_REGISTRY_AUTH_FILE` are trusted as configured. **Test** connects the
+  same way. The proxy sees only encrypted tunnels — never requests, credentials or images.
+  One case it can't cover: Go never sends requests for `localhost` or a loopback IP through a proxy, so a
+  token endpoint or redirect naming `https://localhost/…` is fetched by Trivy directly. Registries named that
+  way by agents are refused anyway; inside the Owl container, loopback only has Owl's own plain-HTTP listener
+  (an HTTPS request to it fails) and the scan proxy (which needs its per-start secret). Run Owl in its own
+  container (the default) rather than on a host with other loopback services.
+- **With your own proxy** (`HTTPS_PROXY` set on the server; `HTTP_PROXY` alone doesn't count — registries are
+  HTTPS) Trivy uses that instead, and it has
+  to refuse local and metadata addresses itself (the server logs a note at start). On EC2, require IMDSv2
+  with a hop limit of 1 either way — the metadata service then refuses requests from containers.
 - A UI registry login is bound to its **registry host**: it can be used for more prefixes on that host only
   (the host is part of the encrypted data), so nobody can point it at another server to read it back.
 - Registry logins added in the UI are **write-only** (never shown or returned again, never in logs or the
