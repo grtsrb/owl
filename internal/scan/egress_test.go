@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -19,8 +20,8 @@ import (
 // for every connection (registry, token realm, redirect) — with a reason classify turns into a plain scan
 // error, not a login problem. Trusted hosts and normal addresses are tunnelled; plain HTTP is refused.
 func TestEgress(t *testing.T) {
-	var hits int
-	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++; io.WriteString(w, "registry") }))
+	var hits atomic.Int32
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); io.WriteString(w, "registry") }))
 	t.Cleanup(target.Close)
 	_, port, _ := net.SplitHostPort(strings.TrimPrefix(target.URL, "https://"))
 	// Every test name points at the test server on 127.0.0.1; "public.test" pretends to be a public address
@@ -31,7 +32,7 @@ func TestEgress(t *testing.T) {
 		}
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 	}
-	e := &Egress{Lookup: lookup, Trusted: func(h string) bool { return h == "trusted.test" }}
+	e := &Egress{Lookup: lookup, Trusted: func(h string) bool { return HostListed(h, []string{"trusted.test:" + port}) }}
 	proxy, err := e.Start()
 	if err != nil {
 		t.Fatal(err)
@@ -61,8 +62,8 @@ func TestEgress(t *testing.T) {
 	if _, err := plainClient.Get("https://trusted.test:" + port + "/v2/"); err == nil {
 		t.Fatal("proxy used without its secret")
 	}
-	if hits != 1 {
-		t.Fatalf("requests reached the target: %d, want 1 (only the trusted one)", hits)
+	if hits.Load() != 1 {
+		t.Fatalf("requests reached the target: %d, want 1 (only the trusted one)", hits.Load())
 	}
 	// Plain HTTP through the proxy (an http:// token realm, say) is refused.
 	resp, err := client.Get("http://trusted.test:" + port + "/")
@@ -80,6 +81,11 @@ func TestTrivyEnvProxy(t *testing.T) {
 	env := strings.Join(tr.env(nil), "\n")
 	if !strings.Contains(env, "HTTPS_PROXY=http://127.0.0.1:4321") || !strings.Contains(env, "HTTP_PROXY=http://127.0.0.1:4321") {
 		t.Fatalf("no scan proxy: %s", env)
+	}
+	// An HTTP_PROXY alone doesn't cover HTTPS registries: Owl's proxy stays, the operator's isn't passed on.
+	t.Setenv("HTTP_PROXY", "http://only-http.corp:3128")
+	if env = strings.Join(tr.env(nil), "\n"); !strings.Contains(env, "HTTPS_PROXY=http://127.0.0.1:4321") || strings.Contains(env, "only-http") {
+		t.Fatalf("HTTP_PROXY alone turned Owl's proxy off: %s", env)
 	}
 	t.Setenv("NO_PROXY", "*")
 	if env = strings.Join(tr.env(nil), "\n"); strings.Contains(env, "NO_PROXY") {
@@ -100,6 +106,26 @@ func TestHostListed(t *testing.T) {
 	} {
 		if got := HostListed(host, list); got != want {
 			t.Errorf("%s: %v, want %v", host, got, want)
+		}
+	}
+}
+
+// Review: a registry echoing the refusal text can't hide a real login failure.
+func TestClassifyRefusalSpoof(t *testing.T) {
+	err := classify("GET https://evil/v2/: UNAUTHORIZED: authentication required; Owl refused: fake", errors.New("exit 1"))
+	if !errors.Is(err, ErrAuth) {
+		t.Fatalf("got %v, want ErrAuth", err)
+	}
+}
+
+// Review: NAT64 / 6to4 addresses carry the IPv4 they translate to.
+func TestNeverIPEmbedded(t *testing.T) {
+	for ip, want := range map[string]bool{
+		"64:ff9b::a9fe:a9fe": true, "64:ff9b::7f00:1": true, "2002:a9fe:a9fe::1": true, "64:ff9b:1::1": true,
+		"64:ff9b::808:808": false, "2002:808:808::1": false, "2001:db8::1": false,
+	} {
+		if got := neverIP(netip.MustParseAddr(ip)); got != want {
+			t.Errorf("%s: %v, want %v", ip, got, want)
 		}
 	}
 }

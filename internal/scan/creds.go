@@ -23,6 +23,9 @@ type Credential struct {
 	FromFile  bool       `json:"-"`
 	// Login names the UI login this entry comes from (one login can cover several prefixes); "" = the file.
 	Login string `json:"-"`
+	// Trusted: the operator configured this registry host (env / file) — Test skips the address check for
+	// it, like Egress does for scans. Set by the server just for Test.
+	Trusted bool `json:"-"`
 }
 
 // Label is how people know the login: its name in the UI, the prefix for a file entry.

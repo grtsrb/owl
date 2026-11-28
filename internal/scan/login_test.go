@@ -227,3 +227,23 @@ func TestTestLoginRefusesLocalAddress(t *testing.T) {
 		}
 	}
 }
+
+// Review: a registry the operator configured (env / file) is trusted by Test like by the scan proxy, even
+// when its name resolves to a local address.
+func TestTestLoginTrustedHost(t *testing.T) {
+	neverRegistry = func(string) string { return "" }
+	t.Cleanup(func() { neverRegistry = NeverRegistry })
+	srv, host := fakeRegistry(t, func(string) string { return `Basic realm="r"` }, func(*http.Request) bool { return true })
+	_, port, _ := strings.Cut(host, ":")
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig.InsecureSkipVerify = true // the test certificate doesn't name "localhost"
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	c := Credential{Prefix: "localhost:" + port, Username: "u", Password: "pw", Trusted: true}
+	if r := TestLogin(context.Background(), client, c, ""); r.Outcome != LoginOK {
+		t.Fatalf("trusted host: %+v", r)
+	}
+	c.Trusted = false
+	if r := TestLogin(context.Background(), client, c, ""); r.Outcome != LoginUnexpected {
+		t.Fatalf("untrusted local host: %+v", r)
+	}
+}

@@ -455,7 +455,7 @@ func setupScans(app *server.Server, db *sqlite.DB, dbPath string, noUpstream boo
 			return fmt.Errorf("scan proxy: %w", err)
 		}
 	} else {
-		log.Info("image scans use the proxy from HTTPS_PROXY / HTTP_PROXY: it must refuse local and metadata addresses itself")
+		log.Info("image scans use the proxy from HTTPS_PROXY: it must refuse local and metadata addresses itself")
 	}
 	app.Scans = &scan.Manager{Scanner: trivy, Store: db,
 		Targets: app.ScanTargets, HostGuard: app.ScanHostGuard, Log: log}

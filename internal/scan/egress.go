@@ -25,7 +25,7 @@ import (
 //
 // Plain HTTP (no CONNECT) is refused: Owl pulls over HTTPS only.
 type Egress struct {
-	// Trusted hosts (no port) skip the address check: the operator configured them (OWL_INTERNAL_REGISTRIES,
+	// Trusted hosts (host:port of the tunnel) skip the address check: the operator configured them (OWL_INTERNAL_REGISTRIES,
 	// OWL_REGISTRY_AUTH_FILE) and may run a registry on the host network.
 	Trusted func(host string) bool
 	Lookup  LookupFunc // nil = the system resolver
@@ -96,7 +96,7 @@ func (e *Egress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	var check func(netip.Addr) bool
-	if e.Trusted == nil || !e.Trusted(host) {
+	if e.Trusted == nil || !e.Trusted(r.Host) { // with the port: "registry.local:5000" may be configured as such
 		check = neverIP
 	}
 	upstream, err := dialChecked(ctx, e.Lookup, check, host, port)
@@ -114,6 +114,10 @@ func (e *Egress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer upstream.Close()
+	// No tunnel outlives a scan (10 minutes by default): a silent upstream can't hold it open forever.
+	deadline := time.Now().Add(20 * time.Minute)
+	client.SetDeadline(deadline)
+	upstream.SetDeadline(deadline)
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		return
 	}
@@ -132,7 +136,9 @@ func (e *Egress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		done <- struct{}{}
 	}()
-	<-done
+	<-done // one side is done (Trivy finished or was killed, or the registry closed): end the tunnel
+	client.Close()
+	upstream.Close()
 	<-done
 }
 

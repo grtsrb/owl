@@ -57,8 +57,35 @@ func NeverRegistry(host string) string {
 // Private ranges (in-house registries) and 100.64.0.0/10 (carrier-grade NAT, OpenZiti/Tailscale) stay allowed.
 func neverIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
+	if v4, ok := embeddedV4(ip); ok { // NAT64 / 6to4 translate to the IPv4 inside
+		return neverIP(v4)
+	}
 	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() ||
 		ip.IsMulticast() || slices.Contains(metadataIPs, ip)
+}
+
+var (
+	nat64     = netip.MustParsePrefix("64:ff9b::/96")
+	nat64Loc  = netip.MustParsePrefix("64:ff9b:1::/48")
+	sixToFour = netip.MustParsePrefix("2002::/16")
+)
+
+// embeddedV4 is the IPv4 address a NAT64 (64:ff9b::/96, last 32 bits) or 6to4 (2002::/16, bits 16–47)
+// address stands for. Local-use NAT64 (64:ff9b:1::/48) places it variably: treated as 0.0.0.0 (refused).
+func embeddedV4(ip netip.Addr) (netip.Addr, bool) {
+	if !ip.Is6() {
+		return netip.Addr{}, false
+	}
+	b := ip.As16()
+	switch {
+	case nat64.Contains(ip):
+		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+	case nat64Loc.Contains(ip):
+		return netip.IPv4Unspecified(), true
+	case sixToFour.Contains(ip):
+		return netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}), true
+	}
+	return netip.Addr{}, false
 }
 
 // LookupFunc resolves a host name (net.DefaultResolver.LookupNetIP; a fake in tests).
@@ -69,9 +96,8 @@ type LookupFunc func(ctx context.Context, network, host string) ([]netip.Addr, e
 // 169.254.169.254 (e.g. *.nip.io) or 127.0.0.1 can't turn a scan into a request to the server's own network.
 // A lookup error returns "" — the pull then fails and reports it. lookup nil = the system resolver.
 //
-// Trivy resolves the name again when it pulls, so a name that changes its answer in between (DNS
-// rebinding) isn't stopped here: run the server with an egress proxy (HTTPS_PROXY reaches Trivy) or
-// firewall rules if that matters — and IMDSv2 with a hop limit of 1 on EC2.
+// This is only the pre-check that gives the reason before Trivy starts; Egress enforces the same rule on
+// every connection Trivy makes (and dials the checked address, so rebinding gets nowhere).
 func CheckResolved(ctx context.Context, host string, lookup LookupFunc) string {
 	name := strings.Trim(strings.TrimSuffix(hostOnly(strings.ToLower(strings.TrimSpace(host))), "."), "[]")
 	if name == "" {

@@ -143,7 +143,8 @@ What Owl can see, what it stores and sends, and how to run it safely.
   way by agents are refused anyway; inside the Owl container, loopback only has Owl's own plain-HTTP listener
   (an HTTPS request to it fails) and the scan proxy (which needs its per-start secret). Run Owl in its own
   container (the default) rather than on a host with other loopback services.
-- **With your own proxy** (`HTTPS_PROXY` / `HTTP_PROXY` set on the server) Trivy uses that instead, and it has
+- **With your own proxy** (`HTTPS_PROXY` set on the server; `HTTP_PROXY` alone doesn't count — registries are
+  HTTPS) Trivy uses that instead, and it has
   to refuse local and metadata addresses itself (the server logs a note at start). On EC2, require IMDSv2
   with a hop limit of 1 either way — the metadata service then refuses requests from containers.
 - A UI registry login is bound to its **registry host**: it can be used for more prefixes on that host only

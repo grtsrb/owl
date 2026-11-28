@@ -32,7 +32,7 @@ func errLocalAddressFor(host string) error { return fmt.Errorf("%s %w", host, er
 // accepts: the name is resolved once, every address checked, and the connection made to a checked address
 // — a name can't answer differently in between (DNS rebinding). TLS still verifies the name. The proxy
 // from the environment (if any) is dialled as configured: it's the operator's, and it does the lookup.
-func guardedTransport(base http.RoundTripper) http.RoundTripper {
+func guardedTransport(base http.RoundTripper, trustedHost string) http.RoundTripper {
 	t, ok := base.(*http.Transport)
 	if !ok || t == nil {
 		t = http.DefaultTransport.(*http.Transport)
@@ -41,7 +41,7 @@ func guardedTransport(base http.RoundTripper) http.RoundTripper {
 	d := &net.Dialer{Timeout: 10 * time.Second}
 	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
-		if err != nil || dialGuard == nil || isProxyHost(host) {
+		if err != nil || dialGuard == nil || isProxyHost(host) || trustedHost != "" && strings.EqualFold(host, trustedHost) {
 			return d.DialContext(ctx, network, addr)
 		}
 		return dialChecked(ctx, nil, dialGuard, host, port)
@@ -99,7 +99,11 @@ func TestLogin(ctx context.Context, client *http.Client, c Credential, repo stri
 		client = &http.Client{Timeout: 20 * time.Second}
 	}
 	cl := *client
-	cl.Transport = guardedTransport(client.Transport)
+	trusted := ""
+	if c.Trusted {
+		trusted = strings.Trim(hostOnly(host), "[]")
+	}
+	cl.Transport = guardedTransport(client.Transport, trusted)
 	cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("too many redirects")
