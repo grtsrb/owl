@@ -2,6 +2,10 @@ package scan
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -26,9 +30,10 @@ type Egress struct {
 	Trusted func(host string) bool
 	Lookup  LookupFunc // nil = the system resolver
 
-	ln   net.Listener
-	srv  *http.Server
-	once sync.Once
+	ln    net.Listener
+	token string // per start: the proxy URL's password, so other local processes can't use the proxy
+	srv   *http.Server
+	once  sync.Once
 }
 
 // Start listens on a random loopback port and returns the proxy URL for Trivy's environment.
@@ -37,10 +42,15 @@ func (e *Egress) Start() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	e.ln = ln
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		ln.Close()
+		return "", err
+	}
+	e.ln, e.token = ln, hex.EncodeToString(b)
 	e.srv = &http.Server{Handler: e, ReadHeaderTimeout: 10 * time.Second}
 	go e.srv.Serve(ln)
-	return "http://" + ln.Addr().String(), nil
+	return "http://owl:" + e.token + "@" + ln.Addr().String(), nil
 }
 
 func (e *Egress) Close() {
@@ -56,6 +66,11 @@ func (e *Egress) Close() {
 const refusedPrefix = "Owl refused: "
 
 func (e *Egress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if want := "Basic " + base64.StdEncoding.EncodeToString([]byte("owl:"+e.token)); e.token != "" &&
+		subtle.ConstantTimeCompare([]byte(r.Header.Get("Proxy-Authorization")), []byte(want)) != 1 {
+		http.Error(w, "proxy authentication required", http.StatusProxyAuthRequired)
+		return
+	}
 	if r.Method != http.MethodConnect {
 		http.Error(w, "only HTTPS (CONNECT) goes through Owl's scan proxy", http.StatusMethodNotAllowed)
 		return

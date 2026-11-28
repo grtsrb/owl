@@ -78,12 +78,16 @@ const maxOutput = 64 << 20 // a JSON report bigger than this is refused
 // key, GITHUB_TOKEN, SMTP password) never reach Trivy. Only proxy and CA settings pass through.
 func (t *Trivy) env(cred *Credential) []string {
 	env := []string{"HOME=" + t.CacheDir, "TMPDIR=" + filepath.Join(t.CacheDir, "tmp")}
+	owlProxy := t.Proxy != "" && !OperatorProxy()
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if owlProxy && strings.EqualFold(k, "no_proxy") { // nothing may bypass Owl's proxy
+			continue
+		}
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
 		}
 	}
-	if t.Proxy != "" && !OperatorProxy() { // every connection through Owl's checked proxy (Egress)
+	if owlProxy { // every connection through Owl's checked proxy (Egress)
 		env = append(env, "HTTPS_PROXY="+t.Proxy, "HTTP_PROXY="+t.Proxy)
 	}
 	if cred != nil { // env, never arguments: arguments are visible in ps

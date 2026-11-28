@@ -54,6 +54,13 @@ func TestEgress(t *testing.T) {
 	if _, err := client.Get("https://nowhere.test:" + port + "/"); err == nil || !strings.Contains(err.Error(), "can't resolve nowhere.test") {
 		t.Fatalf("unresolvable: %v", err)
 	}
+	// Without the per-start secret the proxy refuses (other local processes can't use it).
+	anon := *pu
+	anon.User = nil
+	plainClient := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(&anon), TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	if _, err := plainClient.Get("https://trusted.test:" + port + "/v2/"); err == nil {
+		t.Fatal("proxy used without its secret")
+	}
 	if hits != 1 {
 		t.Fatalf("requests reached the target: %d, want 1 (only the trusted one)", hits)
 	}
@@ -73,6 +80,10 @@ func TestTrivyEnvProxy(t *testing.T) {
 	env := strings.Join(tr.env(nil), "\n")
 	if !strings.Contains(env, "HTTPS_PROXY=http://127.0.0.1:4321") || !strings.Contains(env, "HTTP_PROXY=http://127.0.0.1:4321") {
 		t.Fatalf("no scan proxy: %s", env)
+	}
+	t.Setenv("NO_PROXY", "*")
+	if env = strings.Join(tr.env(nil), "\n"); strings.Contains(env, "NO_PROXY") {
+		t.Fatalf("NO_PROXY reached Trivy with Owl's proxy: %s", env)
 	}
 	t.Setenv("HTTPS_PROXY", "proxy.corp:3128")
 	env = strings.Join(tr.env(nil), "\n")
