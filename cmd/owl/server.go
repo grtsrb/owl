@@ -447,7 +447,7 @@ func setupScans(app *server.Server, db *sqlite.DB, dbPath string, noUpstream boo
 		return fmt.Errorf("trivy cache: %w", err)
 	}
 	app.Scans = &scan.Manager{Scanner: &scan.Trivy{Bin: bin, CacheDir: cache}, Store: db,
-		Targets: app.ScanTargets, Log: log}
+		Targets: app.ScanTargets, HostGuard: app.ScanHostGuard, Log: log}
 	if err := app.Scans.Load(context.Background()); err != nil {
 		return fmt.Errorf("scan results: %w", err)
 	}

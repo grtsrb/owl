@@ -128,6 +128,15 @@ What Owl can see, what it stores and sends, and how to run it safely.
   loopback, link-local and metadata addresses) or has a registry login;
   such images show as *not scannable*. Registry logins only go to the host in their own prefix (and, for
   **Test**, to the token endpoint that registry names — never an IP-address, local or metadata one).
+- **What a name resolves to is checked too**: right before each scan, a registry name that resolves to a
+  loopback, link-local, unspecified, multicast or metadata address (e.g. a `*.nip.io` name for
+  `169.254.169.254`) is refused — the scan fails with the reason and Trivy never runs. Private addresses and
+  `100.64.0.0/10` (OpenZiti, Tailscale) stay allowed; hosts in `OWL_INTERNAL_REGISTRIES` and
+  `OWL_REGISTRY_AUTH_FILE` are trusted as configured. **Test** connects only to the address it checked (no
+  second lookup). Trivy resolves the name again when it pulls, so a name built to change its answer within
+  seconds (DNS rebinding) isn't fully stopped: if that matters, give the server an egress proxy
+  (`HTTPS_PROXY` reaches Trivy) or firewall rules, and on EC2 require IMDSv2 with a hop limit of 1 (the
+  metadata service then refuses requests from containers).
 - A UI registry login is bound to its **registry host**: it can be used for more prefixes on that host only
   (the host is part of the encrypted data), so nobody can point it at another server to read it back.
 - Registry logins added in the UI are **write-only** (never shown or returned again, never in logs or the

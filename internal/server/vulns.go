@@ -48,6 +48,32 @@ func (s *Server) registryRefused(t scan.Target) string {
 	return reason
 }
 
+// ScanHostGuard is the scanner's HostGuard: what a registry name resolves to right before a scan must not be
+// local, link-local or a metadata address (scan.CheckResolved) — a leaked agent token could name any host.
+// Hosts the operator configured outside the UI (OWL_INTERNAL_REGISTRIES, OWL_REGISTRY_AUTH_FILE) are trusted
+// as they are; registries named by agents or added in the UI are checked.
+func (s *Server) ScanHostGuard(ctx context.Context, registry string) string {
+	trusted := []string{}
+	if s.Catalog != nil {
+		trusted = append(trusted, s.Catalog.InternalRegistries...)
+	}
+	if s.Registries != nil {
+		for _, c := range s.Registries.File {
+			host, _, _ := strings.Cut(c.Prefix, "/")
+			trusted = append(trusted, host)
+		}
+	}
+	for _, h := range trusted {
+		if strings.EqualFold(h, registry) {
+			return ""
+		}
+	}
+	return scanLookup(ctx, registry)
+}
+
+// scanLookup is scan.CheckResolved with the system resolver (a fake in tests).
+var scanLookup = func(ctx context.Context, registry string) string { return scan.CheckResolved(ctx, registry, nil) }
+
 func (s *Server) kickScans() {
 	if s.Scans != nil {
 		s.Scans.Kick()

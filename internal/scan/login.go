@@ -6,17 +6,75 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
 )
 
-// neverRegistry is NeverRegistry (tests with a registry on 127.0.0.1 replace it).
-var neverRegistry = NeverRegistry
+// neverRegistry is NeverRegistry; dialGuard refuses the addresses Test may never connect to (neverIP).
+// Tests with a registry on 127.0.0.1 replace both.
+var (
+	neverRegistry = NeverRegistry
+	dialGuard     = neverIP
+)
+
+var errLocalAddress = errors.New("resolves to a local, link-local or metadata address")
+
+// guardedTransport is base (or the default transport) whose connections go only to addresses dialGuard
+// accepts: the name is resolved once, every address checked, and the connection made to a checked address
+// — a name can't answer differently in between (DNS rebinding). TLS still verifies the name. The proxy
+// from the environment (if any) is dialled as configured: it's the operator's, and it does the lookup.
+func guardedTransport(base http.RoundTripper) http.RoundTripper {
+	t, ok := base.(*http.Transport)
+	if !ok || t == nil {
+		t = http.DefaultTransport.(*http.Transport)
+	}
+	t = t.Clone()
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil || dialGuard == nil || isProxyHost(host) {
+			return d.DialContext(ctx, network, addr)
+		}
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, err
+		}
+		for _, ip := range ips {
+			if dialGuard(ip) {
+				return nil, fmt.Errorf("%s %w", host, errLocalAddress)
+			}
+		}
+		var last error = errors.New("no address")
+		for _, ip := range ips {
+			c, err := d.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			if err == nil {
+				return c, nil
+			}
+			last = err
+		}
+		return nil, last
+	}
+	return t
+}
+
+// isProxyHost: host is the HTTP(S) proxy from the environment.
+func isProxyHost(host string) bool {
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+		if v := os.Getenv(k); v != "" {
+			if u, err := url.Parse(v); err == nil && strings.EqualFold(u.Hostname(), host) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // Login results (Test in Settings → Registries).
 const (
@@ -53,6 +111,7 @@ func TestLogin(ctx context.Context, client *http.Client, c Credential, repo stri
 		client = &http.Client{Timeout: 20 * time.Second}
 	}
 	cl := *client
+	cl.Transport = guardedTransport(client.Transport)
 	cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("too many redirects")
@@ -232,6 +291,8 @@ func classifyLogin(err error, host string) (string, string) {
 	var cert *tls.CertificateVerificationError
 	var rec tls.RecordHeaderError
 	switch {
+	case errors.Is(err, errLocalAddress):
+		return LoginUnexpected, host + " resolves to a local, link-local or metadata address — never a registry, nothing was sent"
 	case errors.As(err, &dns):
 		return LoginDNS, "can't resolve " + host + " from the Owl server — check its DNS (VPN / ziti / split DNS)"
 	case errors.As(err, &cert), errors.As(err, &rec), strings.Contains(err.Error(), "tls:"), strings.Contains(err.Error(), "x509:"), strings.Contains(err.Error(), "HTTP response to HTTPS"):

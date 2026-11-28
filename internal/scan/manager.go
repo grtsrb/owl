@@ -159,8 +159,11 @@ type Manager struct {
 	// Targets lists every running digest that can be scanned (from the clusters' current state).
 	Targets func(ctx context.Context) ([]Target, error)
 	Log     *slog.Logger
-	Timeout time.Duration // per scan; default 10 minutes
-	Now     func() time.Time
+	// HostGuard says why a registry host must not be pulled from ("" = go ahead), checked right before
+	// each scan (CheckResolved: what the name resolves to now). nil = no check.
+	HostGuard func(ctx context.Context, registry string) string
+	Timeout   time.Duration // per scan; default 10 minutes
+	Now       func() time.Time
 
 	mu        sync.Mutex
 	results   map[string]*Stored
@@ -552,7 +555,13 @@ func (m *Manager) scan(ctx, sctx context.Context, cancel context.CancelFunc, job
 	cred := m.Creds.For(job.Ref)
 	m.mu.Unlock()
 
-	res, err := m.Scanner.Scan(sctx, job.Target, cred)
+	var res *Result
+	var err error
+	if why := m.guard(sctx, job.Target); why != "" {
+		err = errors.New(why)
+	} else {
+		res, err = m.Scanner.Scan(sctx, job.Target, cred)
+	}
 
 	m.mu.Lock()
 	cancelled := m.cancelled
@@ -612,6 +621,13 @@ func (m *Manager) scan(ctx, sctx context.Context, cancel context.CancelFunc, job
 	m.mu.Unlock()
 	m.save(ctx, row)
 	m.Log.Info("image scanned", "ref", job.Ref, "reason", job.Reason, "outcome", f.Outcome, "took", time.Duration(f.TookMS)*time.Millisecond)
+}
+
+func (m *Manager) guard(ctx context.Context, t Target) string {
+	if m.HostGuard == nil {
+		return ""
+	}
+	return m.HostGuard(ctx, t.Registry())
 }
 
 // registryOf: the registry host of a reference ("docker.io" for Docker Hub's short names).

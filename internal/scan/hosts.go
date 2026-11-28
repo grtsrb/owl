@@ -1,6 +1,8 @@
 package scan
 
 import (
+	"context"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -46,10 +48,47 @@ func NeverRegistry(host string) string {
 	if name == "localhost" || strings.HasSuffix(name, ".localhost") || slices.Contains(metadataHosts, name) {
 		return "localhost and metadata names are never a registry"
 	}
-	if ip, err := netip.ParseAddr(strings.Trim(name, "[]")); err == nil {
-		ip = ip.Unmap()
-		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() || slices.Contains(metadataIPs, ip) {
-			return "a local, link-local or metadata address is never a registry"
+	if ip, err := netip.ParseAddr(strings.Trim(name, "[]")); err == nil && neverIP(ip) {
+		return "a local, link-local or metadata address is never a registry"
+	}
+	return ""
+}
+
+// neverIP: an address no registry has — loopback, link-local, unspecified, multicast, known metadata IPs.
+// Private ranges (in-house registries) and 100.64.0.0/10 (carrier-grade NAT, OpenZiti/Tailscale) stay allowed.
+func neverIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() ||
+		ip.IsMulticast() || slices.Contains(metadataIPs, ip)
+}
+
+// LookupFunc resolves a host name (net.DefaultResolver.LookupNetIP; a fake in tests).
+type LookupFunc func(ctx context.Context, network, host string) ([]netip.Addr, error)
+
+// CheckResolved says why a registry host (may carry a port) must not be pulled from because of what its
+// name resolves to ("" = fine): any address neverIP would accept is refused, so a public name pointing at
+// 169.254.169.254 (e.g. *.nip.io) or 127.0.0.1 can't turn a scan into a request to the server's own network.
+// A lookup error returns "" — the pull then fails and reports it. lookup nil = the system resolver.
+//
+// Trivy resolves the name again when it pulls, so a name that changes its answer in between (DNS
+// rebinding) isn't stopped here: run the server with an egress proxy (HTTPS_PROXY reaches Trivy) or
+// firewall rules if that matters — and IMDSv2 with a hop limit of 1 on EC2.
+func CheckResolved(ctx context.Context, host string, lookup LookupFunc) string {
+	name := strings.Trim(strings.TrimSuffix(hostOnly(strings.ToLower(strings.TrimSpace(host))), "."), "[]")
+	if name == "" {
+		return ""
+	}
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupNetIP
+	}
+	ips, err := lookup(ctx, "ip", name)
+	if err != nil {
+		return ""
+	}
+	for _, ip := range ips {
+		if neverIP(ip) {
+			return "registry host " + hostOnly(host) + " resolves to " + ip.String() +
+				", a local, link-local or metadata address — never pulled from"
 		}
 	}
 	return ""

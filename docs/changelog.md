@@ -2,6 +2,14 @@
 
 What each milestone shipped. Newest first.
 
+## Security: registry names checked by what they resolve to
+
+- A registry name that resolves to a local, link-local or cloud metadata address (e.g. a `*.nip.io` name for
+  `169.254.169.254`) is no longer pulled from: the check runs right before each scan, and **Test** connects
+  only to the address it checked. Private and `100.64.0.0/10` addresses stay allowed. See
+  [Security](security.md) for the remaining DNS-rebinding case and the recommended egress proxy / IMDSv2
+  settings.
+
 ## Add a login where the scan fails (milestone 15.2)
 
 - **Add login** on an image whose scan couldn't log in to its registry (Vulnerabilities list and the image's
