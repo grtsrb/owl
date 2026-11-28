@@ -138,6 +138,11 @@ What Owl can see, what it stores and sends, and how to run it safely.
   Owl: …*. Private addresses and `100.64.0.0/10` (OpenZiti, Tailscale) stay allowed; hosts in
   `OWL_INTERNAL_REGISTRIES` and `OWL_REGISTRY_AUTH_FILE` are trusted as configured. **Test** connects the
   same way. The proxy sees only encrypted tunnels — never requests, credentials or images.
+  One case it can't cover: Go never sends requests for `localhost` or a loopback IP through a proxy, so a
+  token endpoint or redirect naming `https://localhost/…` is fetched by Trivy directly. Registries named that
+  way by agents are refused anyway; inside the Owl container, loopback only has Owl's own plain-HTTP listener
+  (an HTTPS request to it fails) and the scan proxy (which needs its per-start secret). Run Owl in its own
+  container (the default) rather than on a host with other loopback services.
 - **With your own proxy** (`HTTPS_PROXY` / `HTTP_PROXY` set on the server) Trivy uses that instead, and it has
   to refuse local and metadata addresses itself (the server logs a note at start). On EC2, require IMDSv2
   with a hop limit of 1 either way — the metadata service then refuses requests from containers.
