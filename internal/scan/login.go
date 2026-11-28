@@ -26,6 +26,8 @@ var (
 
 var errLocalAddress = errors.New("resolves to a local, link-local or metadata address")
 
+func errLocalAddressFor(host string) error { return fmt.Errorf("%s %w", host, errLocalAddress) }
+
 // guardedTransport is base (or the default transport) whose connections go only to addresses dialGuard
 // accepts: the name is resolved once, every address checked, and the connection made to a checked address
 // — a name can't answer differently in between (DNS rebinding). TLS still verifies the name. The proxy
@@ -42,24 +44,7 @@ func guardedTransport(base http.RoundTripper) http.RoundTripper {
 		if err != nil || dialGuard == nil || isProxyHost(host) {
 			return d.DialContext(ctx, network, addr)
 		}
-		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil {
-			return nil, err
-		}
-		for _, ip := range ips {
-			if dialGuard(ip) {
-				return nil, fmt.Errorf("%s %w", host, errLocalAddress)
-			}
-		}
-		var last error = errors.New("no address")
-		for _, ip := range ips {
-			c, err := d.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
-			if err == nil {
-				return c, nil
-			}
-			last = err
-		}
-		return nil, last
+		return dialChecked(ctx, nil, dialGuard, host, port)
 	}
 	return t
 }
@@ -68,6 +53,9 @@ func guardedTransport(base http.RoundTripper) http.RoundTripper {
 func isProxyHost(host string) bool {
 	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
 		if v := os.Getenv(k); v != "" {
+			if !strings.Contains(v, "://") { // net/http accepts "proxy.corp:3128" too
+				v = "http://" + v
+			}
 			if u, err := url.Parse(v); err == nil && strings.EqualFold(u.Hostname(), host) {
 				return true
 			}
@@ -179,7 +167,7 @@ func TestLogin(ctx context.Context, client *http.Client, c Credential, repo stri
 		r2, err := get(realm.String(), true)
 		if err != nil {
 			outcome, msg := classifyLogin(err, realm.Hostname())
-			if !strings.EqualFold(realm.Hostname(), strings.Split(host, ":")[0]) {
+			if !strings.EqualFold(realm.Hostname(), strings.Split(host, ":")[0]) && !errors.Is(err, errLocalAddress) {
 				// GitLab & co. log in on another host (/jwt/auth on the web host). Behind a VPN / ziti that host
 				// must be reachable too, or every pull looks like a wrong password.
 				msg = host + " answered, but its login service on " + realm.Hostname() + " didn't: " + msg +

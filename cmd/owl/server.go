@@ -446,7 +446,18 @@ func setupScans(app *server.Server, db *sqlite.DB, dbPath string, noUpstream boo
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		return fmt.Errorf("trivy cache: %w", err)
 	}
-	app.Scans = &scan.Manager{Scanner: &scan.Trivy{Bin: bin, CacheDir: cache}, Store: db,
+	// Trivy reaches the network only through Owl's scan proxy, which refuses local / metadata addresses for
+	// everything Trivy follows (registry, token realm, redirects) — unless the operator runs their own proxy.
+	trivy := &scan.Trivy{Bin: bin, CacheDir: cache}
+	if !scan.OperatorProxy() {
+		egress := &scan.Egress{Trusted: app.TrustedRegistry}
+		if trivy.Proxy, err = egress.Start(); err != nil {
+			return fmt.Errorf("scan proxy: %w", err)
+		}
+	} else {
+		log.Info("image scans use the proxy from HTTPS_PROXY / HTTP_PROXY: it must refuse local and metadata addresses itself")
+	}
+	app.Scans = &scan.Manager{Scanner: trivy, Store: db,
 		Targets: app.ScanTargets, HostGuard: app.ScanHostGuard, Log: log}
 	if err := app.Scans.Load(context.Background()); err != nil {
 		return fmt.Errorf("scan results: %w", err)

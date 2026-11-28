@@ -379,7 +379,7 @@ func TestScanHostGuard(t *testing.T) {
 		scanLookup = func(ctx context.Context, r string) string { return scan.CheckResolved(ctx, r, nil) }
 	})
 	ctx := context.Background()
-	for reg, refused := range map[string]bool{"registry.gitlab.example.com": false, "file.example.com": false, "meta.nip.io": true, "ui-added.example.com": true} {
+	for reg, refused := range map[string]bool{"registry.gitlab.example.com": false, "registry.gitlab.example.com:5000": false, "file.example.com": false, "file.example.com:443": false, "meta.nip.io": true, "ui-added.example.com": true} {
 		if why := s.ScanHostGuard(ctx, reg); (why != "") != refused {
 			t.Errorf("%s: %q", reg, why)
 		}

@@ -191,7 +191,9 @@ make dev-down
   then recorded quietly with one "Owl now recognizes N more" post; custom ids count as known.
 - `internal/scan` — image vulnerability scans (milestone 15). `Trivy` runs the binary as a subprocess with an
   env built from scratch (never the server's secrets), `--image-src remote --scanners vuln --skip-*-db-update
-  --offline-scan --platform linux/<node arch>`; `ParseReport` keeps only what Owl shows. `Credentials`
+  --offline-scan --platform linux/<node arch>`; `ParseReport` keeps only what Owl shows. Trivy's only network path is
+  `scan.Egress` (CONNECT proxy on loopback; refuses `neverIP` addresses except `HostListed` env/file hosts,
+  dials the checked address) unless the server env has its own proxy; Test uses the same `dialChecked`. `Credentials`
   (`OWL_REGISTRY_AUTH_FILE`): longest prefix at a path boundary, errors never quote the file. `Manager`: one
   worker, queue (new / daily / manual-first), cancel, last 20 results, daily DB update + rescan
   (`scanLastDaily` setting, not restored), results in memory (loaded at start), failed rescans keep the last

@@ -58,6 +58,18 @@ var (
 type Trivy struct {
 	Bin      string // path to trivy
 	CacheDir string // DB + layer analysis cache (in the data volume)
+	// Proxy is Owl's scan proxy (Egress.Start), used when the environment names no proxy of its own.
+	Proxy string
+}
+
+// OperatorProxy: the server's environment names an HTTP(S) proxy — Trivy uses it, not Owl's Egress.
+func OperatorProxy() bool {
+	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} {
+		if os.Getenv(k) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 const maxOutput = 64 << 20 // a JSON report bigger than this is refused
@@ -70,6 +82,9 @@ func (t *Trivy) env(cred *Credential) []string {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
 		}
+	}
+	if t.Proxy != "" && !OperatorProxy() { // every connection through Owl's checked proxy (Egress)
+		env = append(env, "HTTPS_PROXY="+t.Proxy, "HTTP_PROXY="+t.Proxy)
 	}
 	if cred != nil { // env, never arguments: arguments are visible in ps
 		env = append(env, "TRIVY_USERNAME="+cred.Username, "TRIVY_PASSWORD="+cred.Password)
@@ -105,6 +120,13 @@ func (t *Trivy) run(ctx context.Context, cred *Credential, args ...string) ([]by
 // classify turns Trivy's stderr into a short error (the last meaningful line, never more than 300 chars).
 func classify(stderr string, err error) error {
 	low := strings.ToLower(stderr)
+	if i := strings.Index(stderr, refusedPrefix); i >= 0 { // Owl's scan proxy said no (its 403 isn't a login problem)
+		msg := stderr[i+len(refusedPrefix):]
+		if j := strings.IndexAny(msg, "\n\""); j >= 0 {
+			msg = msg[:j]
+		}
+		return errors.New("refused by Owl: " + strings.TrimSpace(msg) + " — never pulled from")
+	}
 	switch {
 	// Registry auth errors only: never bare "401" (digests and timestamps contain it) or "denied" (a local
 	// "permission denied" on the cache is not a login problem).

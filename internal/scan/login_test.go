@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -215,17 +216,14 @@ func allowLocal(t *testing.T) {
 func TestTestLoginRefusesLocalAddress(t *testing.T) {
 	neverRegistry = func(string) string { return "" } // only the name check is off: the dial guard stays on
 	t.Cleanup(func() { neverRegistry = NeverRegistry })
-	var hit bool
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit = true }))
+	var hit atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit.Store(true) }))
 	t.Cleanup(srv.Close)
 	_, port, _ := strings.Cut(strings.TrimPrefix(srv.URL, "https://"), ":")
-	r := TestLogin(context.Background(), srv.Client(), Credential{Prefix: "localhost:" + port + "/x", Username: "u", Password: "pw"}, "")
-	if r.Outcome != LoginUnexpected || !strings.Contains(r.Message, "local, link-local or metadata") || hit {
-		t.Fatalf("local address: %+v (request reached the server: %v)", r, hit)
-	}
-	// "localhost" by IP: refused the same way.
-	r = TestLogin(context.Background(), srv.Client(), Credential{Prefix: strings.TrimPrefix(srv.URL, "https://"), Username: "u", Password: "pw"}, "")
-	if r.Outcome != LoginUnexpected || hit {
-		t.Fatalf("127.0.0.1: %+v", r)
+	for _, prefix := range []string{"localhost:" + port + "/x", strings.TrimPrefix(srv.URL, "https://")} {
+		r := TestLogin(context.Background(), srv.Client(), Credential{Prefix: prefix, Username: "u", Password: "pw"}, "")
+		if r.Outcome != LoginUnexpected || !strings.Contains(r.Message, "resolves to a local, link-local or metadata address") || hit.Load() {
+			t.Fatalf("%s: %+v (request reached the server: %v)", prefix, r, hit.Load())
+		}
 	}
 }

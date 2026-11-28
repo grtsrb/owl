@@ -5,10 +5,10 @@ What each milestone shipped. Newest first.
 ## Security: registry names checked by what they resolve to
 
 - A registry name that resolves to a local, link-local or cloud metadata address (e.g. a `*.nip.io` name for
-  `169.254.169.254`) is no longer pulled from: the check runs right before each scan, and **Test** connects
-  only to the address it checked. Private and `100.64.0.0/10` addresses stay allowed. See
-  [Security](security.md) for the remaining DNS-rebinding case and the recommended egress proxy / IMDSv2
-  settings.
+  `169.254.169.254`) is no longer pulled from. Trivy now reaches the network only through a small proxy in
+  the server that checks every connection — registry, token endpoint, redirects — and connects only to the
+  address it checked (no DNS rebinding). **Test** connects the same way. Private and `100.64.0.0/10`
+  addresses stay allowed; your own `HTTPS_PROXY`, if set, is used instead. See [Security](security.md).
 
 ## Add a login where the scan fails (milestone 15.2)
 

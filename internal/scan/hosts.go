@@ -19,13 +19,10 @@ var metadataHosts = []string{"metadata", "metadata.google.internal", "metadata.a
 // RegistryAllowed reports whether images from host (as in a reference: may carry a port) may be pulled;
 // reason says why not. allowed are configured registry hosts (port optional).
 func RegistryAllowed(host string, allowed []string) (ok bool, reason string) {
-	h := strings.ToLower(host)
-	for _, a := range allowed {
-		a = strings.ToLower(strings.TrimSpace(a))
-		if a != "" && (h == a || hostOnly(h) == a) {
-			return true, ""
-		}
+	if HostListed(host, allowed) {
+		return true, ""
 	}
+	h := strings.ToLower(host)
 	name := strings.TrimSuffix(hostOnly(h), ".")
 	if name == "localhost" || strings.HasSuffix(name, ".localhost") || slices.Contains(metadataHosts, name) {
 		return false, "registry host " + host + " is local or a metadata service — add it to OWL_INTERNAL_REGISTRIES if it's really a registry"
@@ -36,8 +33,10 @@ func RegistryAllowed(host string, allowed []string) (ok bool, reason string) {
 	return true, ""
 }
 
-// metadataIPs are cloud metadata services outside the link-local range (AWS IPv6 IMDS, Alibaba Cloud).
-var metadataIPs = []netip.Addr{netip.MustParseAddr("fd00:ec2::254"), netip.MustParseAddr("100.100.100.200")}
+// metadataIPs are cloud metadata / host-agent services outside the link-local range: AWS IPv6 IMDS,
+// Alibaba Cloud, Azure WireServer, Oracle Cloud.
+var metadataIPs = []netip.Addr{netip.MustParseAddr("fd00:ec2::254"), netip.MustParseAddr("100.100.100.200"),
+	netip.MustParseAddr("168.63.129.16"), netip.MustParseAddr("192.0.0.192")}
 
 // NeverRegistry says why host (may carry a port) can never be a registry an admin configures in the UI
 // ("" = it can be): localhost and metadata names, loopback, link-local, unspecified and multicast
@@ -92,6 +91,25 @@ func CheckResolved(ctx context.Context, host string, lookup LookupFunc) string {
 		}
 	}
 	return ""
+}
+
+// HostListed: host (as in a reference: may carry a port) is one of the configured registry hosts (port
+// optional there: "registry.local" covers "registry.local:5000"). Case, spaces and a trailing dot don't matter.
+func HostListed(host string, list []string) bool {
+	norm := func(s string) string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if h := hostOnly(s); strings.HasSuffix(h, ".") {
+			s = strings.TrimSuffix(h, ".") + strings.TrimPrefix(s, h)
+		}
+		return s
+	}
+	h := norm(host)
+	for _, a := range list {
+		if a = norm(a); a != "" && (h == a || hostOnly(h) == a) {
+			return true
+		}
+	}
+	return false
 }
 
 func hostOnly(h string) string {
