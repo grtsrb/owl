@@ -46,7 +46,7 @@ func TestAPITokenLifecycle(t *testing.T) {
 	// Default: read scope, 90 days.
 	ts, _ := e.db.ListAPITokens(context.Background(), 0)
 	if len(ts) != 2 || ts[1].Name != "laptop" || ts[1].Scope != store.ScopeRead || ts[1].ExpiresAt == nil ||
-		ts[1].ExpiresAt.Sub(time.Now()) < 89*24*time.Hour || ts[0].ExpiresAt != nil {
+		time.Until(*ts[1].ExpiresAt) < 89*24*time.Hour || ts[0].ExpiresAt != nil {
 		t.Fatalf("stored tokens: %+v", ts)
 	}
 	// Only the hash is stored.

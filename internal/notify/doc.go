@@ -153,7 +153,7 @@ func mdEscape(s string) string {
 			b.WriteRune('\\')
 			b.WriteRune(r)
 		case '@':
-			b.WriteString("@​")
+			b.WriteString("@\u200b")
 		case '\n', '\r':
 			b.WriteRune(' ')
 		default:
@@ -169,7 +169,7 @@ func mdSpan(s Span) string {
 		return "[" + mdEscape(s.Text) + "](" + strings.NewReplacer("(", "%28", ")", "%29", " ", "%20").Replace(s.Link) + ")"
 	case s.Code:
 		// Backticks can't be escaped inside a code span; image names never contain them, but be safe.
-		return "`" + strings.NewReplacer("`", "'", "\n", " ", "@", "@​").Replace(s.Text) + "`"
+		return "`" + strings.NewReplacer("`", "'", "\n", " ", "@", "@\u200b").Replace(s.Text) + "`"
 	case s.Bold:
 		return "**" + mdEscape(s.Text) + "**"
 	}

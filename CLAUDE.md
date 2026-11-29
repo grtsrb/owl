@@ -31,7 +31,7 @@ layout in sync as milestones land.
 
 ## Commands
 ```bash
-make build test lint        # bin/owl, go test ./..., go vet + gofmt check
+make build test lint        # bin/owl, go test ./..., go vet + gofmt + staticcheck (3 builds; staticcheck.conf)
 make cli                    # client-only `owl` (-tags owlclient) for 4 platforms into bin/cli (the image builds the same)
 make ui                     # build web/ (React) into web/dist, embedded by the next `make build`
 make docs                   # docs/*.md → internal/docs/dist (HTML + search index); `make build` runs it
@@ -250,7 +250,8 @@ make dev-down
   the build (and `TestRealDocsBuild`). UI: `pages/Docs.tsx`; "?" targets in `web/src/dochelp.ts` (tested).
 - `web/` — Vite + React + TS UI. `App` gates on `session` (`api.ts`: `useMe`/`useIsAdmin`; any 401 signs
   the UI out); `/invite#…` and `/reset#…` (`pages/Login.tsx`) work signed in or not; Settings → Users /
-  Account in `pages/SettingsUsers.tsx`. Logo = `Icon.logo` (even-odd path) + `web/public/favicon.svg`,
+  Account in `pages/SettingsUsers.tsx`, Clusters & hosts (tables, agent settings, add/edit/delete/token dialogs) in
+  `pages/SettingsClusters.tsx`. Logo = `Icon.logo` (even-odd path) + `web/public/favicon.svg`,
   accent #574CF9. Sidebar layout; cluster picker (Overview + Changes only) keeps its
   selection in `?clusters=`; `model.tsx` (selection, notes), `clusterview.ts` (workloads per cluster).
   Fonts bundled via `@fontsource-variable/*`. `web/embed.go` embeds `web/dist` (`.keep` keeps the dir for

@@ -21,11 +21,6 @@ var commands = map[string]func(args []string) error{}
 // commandUsage is their part of the usage text: agentUsage alone (agentonly.go) or followed by the rest (full.go).
 var commandUsage string
 
-const agentUsage = `
-server-side commands:
-  agent        collect workload inventory from a cluster and push it to the server
-`
-
 // client runs a client command (clientcmds.go; nil in the agent build): ok=false if name isn't one.
 var client func(name string, args []string) (code int, ok bool)
 
