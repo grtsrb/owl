@@ -148,16 +148,27 @@ Status:  install  ok  installed
 Version: 3.0-1
 Package: unwatched
 Status: install ok installed
-Version: 1.0`
+Version: 1.0
+
+Package: held
+Status: hold ok installed
+Version: 4.0-1
+
+Package: purge-pending
+Status: purge ok installed
+Version: 5.0-1`
 	got, err := ParseStatus(strings.NewReader(status), map[string]bool{"removed": true, "half": true,
-		"multi": true, "crlf": true, "fake": true})
+		"multi": true, "crlf": true, "fake": true, "held": true, "purge-pending": true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// "crlf" has odd spacing and no blank line before the next paragraph (dpkg always writes one):
 	// still read, and its fields don't leak into "unwatched". The continuation line's "Package: fake"
 	// is part of a description, not a package.
-	want := []Package{{"crlf", "crlf", "3.0-1"}, {"multi", "multi", "2.0-1"}}
+	// "held" (apt-mark hold) is installed — the package most likely to miss fixes; "purge-pending" is selected
+	// for removal but still installed (and running) until apt gets to it.
+	want := []Package{{"crlf", "crlf", "3.0-1"}, {"held", "held", "4.0-1"}, {"multi", "multi", "2.0-1"},
+		{"purge-pending", "purge-pending", "5.0-1"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}

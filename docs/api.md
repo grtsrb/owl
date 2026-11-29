@@ -203,8 +203,10 @@ refused (`400`). Other answers: `429` + `Retry-After` — more than one push per
 other machine or cluster its own entry).
 
 A host's `host` block may carry `packageDB: "dpkg"` (the agent reads the package database), `packages:
-[{name, source, version}]` — only names from `watchPackages`; the server drops any other — and
-`packagesPending: true` (the agent hasn't received the list yet: the server keeps the host's last packages).
+[{name, source, version}]` — only names from `watchPackages`; the server drops any other —, `watched` (the names
+the agent looked for: History compares only packages watched on both pushes) and `packagesPending: true` (the
+agent hasn't received the list yet, or couldn't read the database this time: the server keeps the host's last
+packages).
 
 ## Policies 🔒
 

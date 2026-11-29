@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -637,6 +638,7 @@ func (d *DB) Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapsho
 
 	var hostInfo string
 	var hostChanges []store.Change
+	packagesChanged := false
 	// The Docker engine or cluster (kube-system UID) this snapshot comes from; "" = an agent before 16.1
 	// (not checked, the known binding stays).
 	sourceID, replaced := snap.Cluster.ID, store.ChangeClusterReplaced
@@ -668,14 +670,15 @@ func (d *DB) Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapsho
 		oldOK := !first && json.Unmarshal([]byte(oldHostInfo), &old) == nil
 		pending := h.PackagesPending
 		if pending {
-			// The agent just started and doesn't know what to report yet: keep what the host had.
-			h.Packages, h.PackageDB, h.PackagesPending = old.Packages, old.PackageDB, false
+			// The agent just started (or couldn't read the database this time): keep what the host had.
+			h.Packages, h.PackageDB, h.Watched, h.PackagesPending = old.Packages, old.PackageDB, old.Watched, false
 		}
 		b, _ := json.Marshal(h)
 		hostInfo = string(b)
 		if oldOK && !pending && old.PackageDB == "dpkg" && h.PackageDB == "dpkg" {
-			hostChanges = append(hostChanges, store.DiffPackages(old.Packages, h.Packages)...)
+			hostChanges = append(hostChanges, store.DiffPackages(old.Packages, h.Packages, old.Watched, h.Watched)...)
 		}
+		packagesChanged = h.PackageDB != old.PackageDB || !slices.Equal(h.Packages, old.Packages)
 		if oldOK {
 			if old.EngineVersion != h.EngineVersion {
 				hostChanges = append(hostChanges, store.Change{Type: store.ChangeEngineVersion, OldValue: old.EngineVersion, NewValue: h.EngineVersion})
@@ -745,7 +748,7 @@ func (d *DB) Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapsho
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &store.IngestResult{Changes: changes, First: first}, nil
+	return &store.IngestResult{Changes: changes, First: first, PackagesChanged: packagesChanged}, nil
 }
 
 type querier interface {

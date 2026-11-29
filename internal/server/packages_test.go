@@ -254,3 +254,66 @@ func TestCustomComponentPackages(t *testing.T) {
 		t.Errorf("the custom component's packages aren't watched: %v", names)
 	}
 }
+
+// Review fixes: (#3) a package the catalog just learned isn't recorded as installed, nor one it forgot as
+// removed — only names watched on both pushes count; (#9) a name reported twice (two architectures) is one
+// package; (#2) packages seen for the first time — after the agent's pending first push, so nothing goes
+// into History — still kick the upstream fetch (else Unknown for up to 6 hours).
+func TestHostPackagesWatchedChanges(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cat, _ := catalog.Builtin()
+	s := &Server{Store: db, Catalog: cat, IngestMinGap: -1, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	h, _ := db.CreateSource(ctx, store.NewSource{Name: "hz-vpn", Kind: store.KindHost, Stage: store.StageLive, Tenant: "DevOps"})
+	token, hash, prefix := auth.NewToken()
+	_ = db.AddToken(ctx, h.ID, hash, prefix)
+	kicked := func() bool {
+		select {
+		case <-s.fetchKicks():
+			return true
+		default:
+			return false
+		}
+	}
+	push := func(pending bool, watched []string, pkgs ...snapshot.Package) {
+		t.Helper()
+		sn := hostSnap("engine-a", nil)
+		sn.Host.PackageDB, sn.Host.PackagesPending, sn.Host.Watched, sn.Host.Packages = "dpkg", pending, watched, pkgs
+		if code, out := pushReply(t, srv.URL, token, sn); code != http.StatusAccepted {
+			t.Fatalf("push: %d %v", code, out)
+		}
+	}
+	ssh := snapshot.Package{Name: "openssh-server", Source: "openssh", Version: "1:9.6p1-3ubuntu13.20"}
+	swan := snapshot.Package{Name: "strongswan-swanctl", Source: "strongswan", Version: "5.9.13-2ubuntu4.24.04.5"}
+	swanI386 := swan
+	swanI386.Version = "5.9.13-2ubuntu4.24.04.4" // the same name for a second architecture, one fix behind
+
+	push(true, nil) // a new agent's first push
+	kicked()        // (first snapshot)
+	push(false, []string{"openssh-server"}, ssh)
+	if !kicked() {
+		t.Error("#2: packages seen for the first time must kick the upstream fetch")
+	}
+	push(false, []string{"openssh-server"}, ssh)
+	if kicked() {
+		t.Error("nothing changed: no kick")
+	}
+	// The catalog learns strongswan-swanctl (an Owl upgrade or a custom component): the next push reports it.
+	push(false, []string{"openssh-server", "strongswan-swanctl"}, ssh, swan, swanI386)
+	push(false, []string{"openssh-server", "strongswan-swanctl"}, ssh, swanI386, swan) // same, other order
+	// And forgets openssh-server.
+	push(false, []string{"strongswan-swanctl"}, swan, swanI386)
+
+	cs, _ := db.ListChanges(ctx, "hz-vpn", 100)
+	for _, c := range cs {
+		if c.Kind == "package" {
+			t.Errorf("#3/#9: recorded %s %s %s→%s — the catalog changed, the host didn't", c.Type, c.Workload, c.OldValue, c.NewValue)
+		}
+	}
+}

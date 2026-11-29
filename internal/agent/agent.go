@@ -267,8 +267,12 @@ func (a *Agent) push(ctx context.Context, snap *snapshot.Snapshot) error {
 	}
 }
 
-// maxReply bounds the server's answer the agent reads (a watched-package list of a few thousand names).
-const maxReply = 256 << 10
+// maxReply bounds the server's answer the agent reads: room for the largest watched list it accepts
+// (maxWatched names of up to 128 characters, quoted, comma-separated) plus the rest of the reply.
+const maxReply = maxWatched*(128+3) + 16<<10
+
+// maxErrorText: how much of a refusal's body goes into an error (a proxy's HTML error page can be large).
+const maxErrorText = 1024
 
 // applyReply hands the watched-package list of an accepted push to the source. A reply without one (an
 // older server) changes nothing.
@@ -278,8 +282,14 @@ func (a *Agent) applyReply(raw []byte) {
 		return
 	}
 	var r snapshot.IngestReply
-	if json.Unmarshal(raw, &r) != nil || r.WatchPackages == nil {
+	if err := json.Unmarshal(raw, &r); err != nil {
+		if len(raw) > 0 {
+			a.Log.Warn("can't read the server's reply; keeping the watched packages", "err", err.Error())
+		}
 		return
+	}
+	if r.WatchPackages == nil {
+		return // an older server
 	}
 	if pw.SetWatched(*r.WatchPackages) {
 		a.Log.Info("watched packages updated", "count", len(*r.WatchPackages))
@@ -325,8 +335,14 @@ func (a *Agent) pushOnce(ctx context.Context, url string, body []byte) (retry bo
 	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
 		msg = []byte(e.Error) // the server's JSON error: log the sentence, not escaped JSON
 	}
+	if len(msg) > maxErrorText {
+		msg = append(msg[:maxErrorText:maxErrorText], "…"...)
+	}
 	switch {
 	case resp.StatusCode < 300:
+		if len(raw) == maxReply {
+			a.Log.Warn("the server's reply is larger than the agent reads; the watched-package list is ignored", "limit", maxReply)
+		}
 		a.applyReply(raw)
 		return false, 0, nil
 	case resp.StatusCode == http.StatusTooManyRequests:

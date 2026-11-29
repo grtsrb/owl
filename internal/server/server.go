@@ -321,6 +321,7 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 	if snap.Host != nil {
 		watched = s.cat().WatchedPackages()
 		snap.Host.Packages = keepWatched(snap.Host.Packages, watched)
+		snap.Host.Watched = effectiveWatched(snap.Host.Watched, watched)
 	}
 
 	res, err := s.Store.Ingest(r.Context(), cluster.ID, &snap)
@@ -342,7 +343,7 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 	accepted = true
 	s.Log.Info("snapshot ingested", "cluster", cluster.Name, "workloads", len(snap.Workloads),
 		"changes", len(res.Changes), "first", res.First, "agent", snap.AgentVersion)
-	if len(res.Changes) > 0 || res.First {
+	if len(res.Changes) > 0 || res.First || res.PackagesChanged {
 		s.kickFetch()     // a component that just started running gets its upstream data now
 		s.kickSummaries() // running versions changed: the upgrades needed may have too
 		s.kickNotify()
@@ -355,6 +356,22 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		reply.WatchPackages = &watched
 	}
 	writeJSON(w, http.StatusAccepted, reply)
+}
+
+// effectiveWatched: the names the agent looked for that the server still watches (both filters applied to
+// the packages). A push that doesn't say (nothing read yet) is taken to use the server's list.
+func effectiveWatched(agent, server []string) []string {
+	if agent == nil {
+		return server
+	}
+	out := []string{}
+	for _, n := range agent {
+		if _, ok := slices.BinarySearch(server, n); ok && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // keepWatched drops what the server didn't ask for (a buggy or modified agent must not get a host's whole

@@ -26,6 +26,8 @@ export interface Score {
   supported?: string;
   /** An older version the pods still run that decided the level; templateLevel is the template version's own level then. */
   stillRunning?: string; templateLevel?: Level;
+  /** Ubuntu's build of a package: CVEs Ubuntu hasn't fixed yet (a note, not a level). */
+  ubuntuNoFix?: number;
 }
 
 export interface Instance {
@@ -104,7 +106,11 @@ export interface ReleaseLine {
 }
 export interface UpstreamInfo {
   componentId: string; lines: ReleaseLine[]; latestStable?: string; linesSource?: string;
-  archived: boolean; retired: boolean; lastReleaseAt?: string; advisorySource: string;
+  archived: boolean; retired: boolean; lastReleaseAt?: string;
+  /** "osv" | "github-repo" | "ubuntu" (Ubuntu's security data only) | "" (no advisory data). */
+  advisorySource: string;
+  /** Ubuntu's security data for the component's Ubuntu source package was fetched (the list itself isn't sent). */
+  ubuntuFetched?: boolean;
   fetchedAt: string; stale?: boolean; errors?: string[];
 }
 export interface ComponentDetail {

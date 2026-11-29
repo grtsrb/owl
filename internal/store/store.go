@@ -450,6 +450,9 @@ type NotifyDelta struct {
 type IngestResult struct {
 	Changes []Change
 	First   bool
+	// PackagesChanged: the host's reported apt packages (or whether it reads them) differ from the last push —
+	// even when nothing is recorded in History (packages seen for the first time): new components to fetch.
+	PackagesChanged bool
 }
 
 type Store interface {

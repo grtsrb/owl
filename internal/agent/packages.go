@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"owl/internal/dpkg"
@@ -41,7 +42,7 @@ func (d *DockerCollector) SetWatched(names []string) bool {
 	}
 	d.pkgMu.Lock()
 	defer d.pkgMu.Unlock()
-	if len(set) == len(d.watched) {
+	if d.watched != nil && len(set) == len(d.watched) { // nil = never told: even an empty list is news
 		same := true
 		for n := range set {
 			if !d.watched[n] {
@@ -58,6 +59,17 @@ func (d *DockerCollector) SetWatched(names []string) bool {
 		d.notify()
 	}
 	return true
+}
+
+// watchedNames: the watched list, sorted (sent with the packages).
+func (d *DockerCollector) watchedNames() []string {
+	set := d.watchedSet()
+	out := make([]string, 0, len(set))
+	for n := range set {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (d *DockerCollector) watchedSet() map[string]bool {

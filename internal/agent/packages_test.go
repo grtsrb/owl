@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -109,7 +110,8 @@ func TestPackagesNoDatabase(t *testing.T) {
 	}
 }
 
-// A package database the agent can't parse doesn't cost the containers: the push goes out without packages.
+// A package database the agent can't read doesn't cost the containers, nor the host's packages: the push
+// goes out pending.
 func TestCollectUnreadablePackages(t *testing.T) {
 	srv, _ := fakeDocker(t, nil)
 	dir := t.TempDir()
@@ -119,8 +121,10 @@ func TestCollectUnreadablePackages(t *testing.T) {
 	d := &DockerCollector{BaseURL: srv.URL, Version: "test", HTTP: NewHTTPClient(), DpkgDir: dir, Log: newTestAgent("").Log}
 	d.SetWatched([]string{"openssh-server"})
 	snap, err := d.Collect(context.Background())
-	if err != nil || len(snap.Workloads) == 0 || snap.Host.PackageDB != "" || snap.Host.Packages != nil {
-		t.Fatalf("collect: %v %+v", err, snap)
+	// Review fix: "unknown this time", not "no packages" — pending keeps the host's last packages on the server
+	// (an empty report would resolve its Critical packages and alert again on the next push).
+	if err != nil || len(snap.Workloads) == 0 || snap.Host.PackageDB != "dpkg" || snap.Host.Packages != nil || !snap.Host.PackagesPending {
+		t.Fatalf("collect: %v %+v", err, snap.Host)
 	}
 }
 
@@ -238,5 +242,52 @@ func TestApplyReplyOlderServer(t *testing.T) {
 	a.applyReply([]byte(`{"watchPackages":[]}`))
 	if len(d.watchedSet()) != 0 {
 		t.Error("an explicit empty list clears it")
+	}
+}
+
+// Review fix: a first reply with an empty list (a server whose catalog watches nothing) must end "pending"
+// — nil (never told) and empty (told: nothing) are different.
+func TestSetWatchedEmptyFirstReply(t *testing.T) {
+	d := &DockerCollector{DpkgDir: dpkgDir(t, statusOld)}
+	if !d.SetWatched([]string{}) {
+		t.Error("the first list, even empty, is a change")
+	}
+	if _, _, pending, _ := d.packages(); pending {
+		t.Error("still pending after the server said: nothing to watch")
+	}
+}
+
+// Review fix: the largest list the agent accepts fits into what it reads of a reply; a refusal's body is
+// cut in the error (a proxy's HTML page must not flood every retry warning).
+func TestReplyLimits(t *testing.T) {
+	names := make([]string, maxWatched)
+	for i := range names {
+		names[i] = fmt.Sprintf("p%04d-%s", i, strings.Repeat("x", 122)) // 128 characters
+	}
+	big, _ := json.Marshal(map[string]any{"cluster": "h", "changes": 0, "watchPackages": names})
+	var refusals int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("x") == "" && refusals == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write(big)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("<html>" + strings.Repeat("proxy error page ", 20000) + "</html>"))
+	}))
+	defer srv.Close()
+	d := &DockerCollector{}
+	a := newTestAgent(srv.URL)
+	a.Source = d
+	if _, _, err := a.pushOnce(context.Background(), srv.URL, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(d.watchedSet()); n != maxWatched {
+		t.Errorf("watched %d names from a %d-byte reply, want %d", n, len(big), maxWatched)
+	}
+	refusals++
+	_, _, err := a.pushOnce(context.Background(), srv.URL+"?x=1", []byte("{}"))
+	if err == nil || len(err.Error()) > maxErrorText+200 {
+		t.Errorf("refusal error is %d bytes: %.120v", len(fmt.Sprint(err)), err)
 	}
 }

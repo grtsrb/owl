@@ -31,9 +31,17 @@ var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
 // ValidName says whether s is a valid Debian package name.
 func ValidName(s string) bool { return len(s) <= 128 && nameRE.MatchString(s) }
 
+// installed: dpkg's Status is "<selection> <flag> <state>". What's on disk is the state; the selection is
+// only what apt wants next. A package held with `apt-mark hold` ("hold ok installed") is installed — and the
+// one most likely to fall behind on fixes; one selected for removal but not removed yet still runs.
+func installed(status string) bool {
+	f := strings.Fields(status)
+	return len(f) == 3 && f[1] == "ok" && f[2] == "installed"
+}
+
 // ParseStatus reads a dpkg status file and returns the installed packages whose name is in watched,
-// sorted by name. Only "install ok installed" counts (a removed package whose config files remain is
-// "deinstall ok config-files"). dpkg omits Source when it equals the package name and writes
+// sorted by name. Only installed ones count, whatever their selection (a removed package whose config files
+// remain is "deinstall ok config-files"; a broken half-install isn't "ok"). dpkg omits Source when it equals the package name and writes
 // "Source: name (version)" when the binary's version differs — both are handled. Duplicates (one
 // package for several architectures) are reported once per version.
 func ParseStatus(r io.Reader, watched map[string]bool) ([]Package, error) {
@@ -47,7 +55,7 @@ func ParseStatus(r io.Reader, watched map[string]bool) ([]Package, error) {
 	var out []Package
 	var name, source, version, status string
 	flush := func() {
-		if name != "" && watched[name] && status == "install ok installed" && version != "" {
+		if name != "" && watched[name] && installed(status) && version != "" {
 			if source == "" {
 				source = name
 			}

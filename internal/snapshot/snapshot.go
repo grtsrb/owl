@@ -57,6 +57,9 @@ type Host struct {
 	// first push after it starts). The server keeps the host's last known packages instead of storing none —
 	// otherwise every agent restart would drop them for a minute (report flap, History noise).
 	PackagesPending bool `json:"packagesPending,omitempty"`
+	// Watched: the package names the agent looked for (the list from the server's last reply). History only
+	// compares packages watched on both pushes, so a catalog change isn't recorded as installs or removals.
+	Watched []string `json:"watched,omitempty"`
 }
 
 // Package is one installed dpkg package: name, source package (OSV keys Ubuntu advisories on it) and

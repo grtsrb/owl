@@ -82,7 +82,10 @@ instance, at the **lowest** of their versions — an `apt upgrade` that stopped 
   like the project's image, from the package's version.
 
 The agent checks the package database every minute and pushes after a change, so an `apt upgrade` (or
-unattended-upgrades overnight) shows up within about a minute. Owl sees what's **installed**, not what
+unattended-upgrades overnight) shows up within about a minute. Held packages (`apt-mark hold`) count — they're
+the ones most likely to miss fixes. If the agent can't read the database once, the host keeps its last known
+packages rather than losing them. History records installs, removals and upgrades of packages Owl watched on
+both pushes — when the catalog learns a package, hosts that already had it don't show it as "installed". Owl sees what's **installed**, not what
 **runs**: after an upgrade, a service keeps running the old binary until it's restarted — the action says so.
 
 > **Why:** the packages that matter most on an internet-facing host (VPN, SSH) are often not containers. Judging Ubuntu's build by upstream releases would flag every LTS package as years behind while it has every fix; Ubuntu's own security data says exactly which fix is missing and the apt command closes it. Reporting only known packages keeps the host's full software list on the host.

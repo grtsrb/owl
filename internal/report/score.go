@@ -77,6 +77,8 @@ type Score struct {
 	TemplateLevel Level `json:"templateLevel,omitempty"`
 	// LTSLines: LinesBehind counts LTS releases only (target and running line are both LTS).
 	LTSLines bool `json:"ltsLines,omitempty"`
+	// UbuntuNoFix: Ubuntu's build of a package is affected by CVEs Ubuntu hasn't fixed yet (a note, not a level).
+	UbuntuNoFix int `json:"ubuntuNoFix,omitempty"`
 }
 
 // LinesText: "2 release lines" / "1 LTS release" — how LinesBehind is counted.
@@ -340,6 +342,7 @@ func scoreUbuntu(s *Score, in inventory.Instance, info *upstream.Info, matches [
 			s.add(LevelMedium, "%s (not yet rated by Ubuntu), fixed in %s", id, m.RelevantFix)
 		}
 	}
+	s.UbuntuNoFix = noFix
 	if noFix > 0 {
 		note := fmt.Sprintf("%d advisories affect this version and Ubuntu hasn't released a fix yet", noFix)
 		if noFix == 1 {

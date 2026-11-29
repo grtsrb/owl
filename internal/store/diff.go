@@ -1,8 +1,10 @@
 package store
 
 import (
+	"slices"
 	"sort"
 
+	"owl/internal/dpkg"
 	"owl/internal/snapshot"
 )
 
@@ -86,37 +88,47 @@ const (
 )
 
 // DiffPackages compares a host's watched packages between two pushes (milestone 17): installed, removed,
-// version changed. Callers only diff two pushes that both read the package database.
-func DiffPackages(old, new []snapshot.Package) []Change {
-	was := map[string]string{}
-	for _, p := range old {
-		was[p.Name] = p.Version
+// version changed. Callers only diff two pushes that both read the package database. Only names watched on
+// both pushes count (oldWatched, newWatched): a package the catalog just learned (or forgot) isn't an install
+// (or a removal). A name reported twice (one package for two architectures) counts once, at its lowest version.
+func DiffPackages(old, new []snapshot.Package, oldWatched, newWatched []string) []Change {
+	both := map[string]bool{}
+	for _, n := range newWatched {
+		if slices.Contains(oldWatched, n) {
+			both[n] = true
+		}
 	}
-	is := map[string]string{}
-	for _, p := range new {
-		is[p.Name] = p.Version
-	}
+	was, is := lowestByName(old, both), lowestByName(new, both)
 	var out []Change
 	ch := func(t ChangeType, name, o, n string) {
 		out = append(out, Change{Type: t, Namespace: PackageNamespace, Kind: PackageKind, Workload: name, OldValue: o, NewValue: n})
 	}
-	for _, p := range new {
-		switch o, ok := was[p.Name]; {
+	for name, v := range is {
+		switch o, ok := was[name]; {
 		case !ok:
-			ch(ChangeAdded, p.Name, "", p.Version)
-		case o != p.Version:
-			ch(ChangePackageVersion, p.Name, o, p.Version)
-		}
-		delete(was, p.Name)
-	}
-	for _, p := range old {
-		if _, ok := is[p.Name]; !ok {
-			if _, still := was[p.Name]; still {
-				ch(ChangeRemoved, p.Name, p.Version, "")
-				delete(was, p.Name)
-			}
+			ch(ChangeAdded, name, "", v)
+		case o != v:
+			ch(ChangePackageVersion, name, o, v)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Workload < out[j].Workload })
+	for name, v := range was {
+		if _, ok := is[name]; !ok {
+			ch(ChangeRemoved, name, v, "")
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Workload < out[j].Workload })
+	return out
+}
+
+func lowestByName(pkgs []snapshot.Package, keep map[string]bool) map[string]string {
+	out := map[string]string{}
+	for _, p := range pkgs {
+		if !keep[p.Name] {
+			continue
+		}
+		if v, ok := out[p.Name]; !ok || dpkg.Compare(p.Version, v) < 0 {
+			out[p.Name] = p.Version
+		}
+	}
 	return out
 }

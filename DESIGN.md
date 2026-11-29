@@ -971,6 +971,17 @@ image (or the one that does is rejected).
   "apt · vendor" (no "scaled to 0" for packages), host header "apt packages: N tracked / not visible" (tooltip: update
   the Compose file), component page advisories per version + Ubuntu release, Settings → Catalog shows/edits packages,
   Copy as YAML includes them.
+- **Review (2026-11-29, /code-review high: 10 findings, all fixed, each regression test verified to fail
+  without its fix)**: dpkg status = `<selection> <flag> <state>` — installed means flag `ok` + state `installed`,
+  any selection (a **held** package was dropped); the agent sends `host.watched` (the names it filtered with),
+  the server intersects it with its own list and History diffs only names watched on **both** pushes (a catalog
+  change wrote fake installs/removals), duplicate names collapse to the lowest version; ingest kicks the
+  upstream fetch when the packages changed even without a History entry (`IngestResult.PackagesChanged` —
+  first packages after the pending push were Unknown for up to 6 h); an unreadable database = **pending**, not
+  "no packages" (Critical resolved + re-alerted); a first empty watched list ends pending; reply limit sized
+  from `maxWatched`, refusal text cut at 1 KiB; component headline: when the worst instance's step is `apt`
+  it leads ("…; images: patch to …"), otherwise the why comes from an image step; OK with Ubuntu-unfixed CVEs
+  says "has every fix Ubuntu released; N CVEs Ubuntu hasn't fixed yet"; `api.ts` synced.
 - **Scoring a vendor build** (OpenZiti, rclone.org `.deb`): exactly like the component's image — GitHub
   releases / advisories, lines, policies, summaries — with the version from the package.
 - **Known limitation**: Owl sees what's **installed**, not what runs — after an upgrade the old sshd runs

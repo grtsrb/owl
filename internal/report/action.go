@@ -83,6 +83,13 @@ func aptAction(in inventory.Instance, sc Score) Action {
 	case LevelUnknown:
 		return Action{ActionCheck, "Check manually", firstReason(sc, LevelUnknown), ""}
 	case LevelOK:
+		if sc.UbuntuNoFix > 0 { // don't claim it has "the fixes": some don't exist yet
+			open := fmt.Sprintf("%d CVEs", sc.UbuntuNoFix)
+			if sc.UbuntuNoFix == 1 {
+				open = "1 CVE"
+			}
+			return Action{ActionNone, "Up to date", "has every fix Ubuntu released; " + open + " Ubuntu hasn't fixed yet", ""}
+		}
 		return Action{ActionNone, "Up to date", "has Ubuntu's security fixes", ""}
 	}
 	to := ""
@@ -116,6 +123,22 @@ func sevRank(s string) int {
 		return 1
 	}
 	return 0
+}
+
+// worstOf: the worst instance whose action is one of kinds (most reasons on a tie), or nil.
+func worstOf(insts []ScoredInstance, kinds ...ActionKind) *ScoredInstance {
+	var w *ScoredInstance
+	for i := range insts {
+		in := &insts[i]
+		if !slices.Contains(kinds, in.Action.Kind) {
+			continue
+		}
+		if w == nil || in.Score.Level.Rank() > w.Score.Level.Rank() ||
+			in.Score.Level.Rank() == w.Score.Level.Rank() && len(in.Score.Reasons) > len(w.Score.Reasons) {
+			w = in
+		}
+	}
+	return w
 }
 
 func firstN(s []string, n int) []string {
@@ -381,7 +404,18 @@ func ComponentAction(insts []ScoredInstance, target *policy.Target) Action {
 		return Action{ActionCheck, "Check manually", "not running anywhere", ""}
 	case needs[ActionReplace]:
 		return Action{ActionReplace, "Replace", worst.Action.Why, ""}
+	case needs[ActionApt] && worst.Action.Kind == ActionApt:
+		// The worst is Ubuntu's build of an apt package (a component with images too, like rclone): its update
+		// comes first, and pulling a new image wouldn't fix it.
+		why := worst.Action.Why
+		if img := worstOf(insts, ActionPatch, ActionUpgrade); img != nil {
+			why += "; images: " + strings.ToLower(img.Action.Text[:1]) + img.Action.Text[1:]
+		}
+		return Action{ActionApt, "Update with apt (Ubuntu security update)", why, ""}
 	case needs[ActionPatch] || needs[ActionUpgrade]:
+		if w := worstOf(insts, ActionPatch, ActionUpgrade); w != nil {
+			worst = w // the why of an image step, not of an apt package's update
+		}
 		// Planning steps (instances on the newest patch of a supported line) aren't counted as steps: the
 		// summary is what to do now.
 		if target == nil {

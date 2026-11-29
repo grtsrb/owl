@@ -55,7 +55,8 @@ func TestScoreUbuntu(t *testing.T) {
 		{"not rated yet = Medium", in, fetched, []upstream.Match{ubuntuMatch("CVE-2026-2", "", "1:9.6p1-3ubuntu13.9")},
 			LevelMedium, "not yet rated by Ubuntu", "", ActionApt, "", "", ""},
 		{"no fix from Ubuntu yet = a note, OK", in, fetched, []upstream.Match{ubuntuMatch("CVE-2026-110928", "high", "")},
-			LevelOK, "", "Ubuntu hasn't released a fix yet", ActionNone, "Up to date", "has Ubuntu's security fixes", ""},
+			LevelOK, "", "Ubuntu hasn't released a fix yet", ActionNone, "Up to date", "has every fix Ubuntu released; 1 CVE Ubuntu hasn't fixed yet", ""}, // review fix #6
+		{"nothing open at all", in, fetched, nil, LevelOK, "", "", ActionNone, "Up to date", "has Ubuntu's security fixes", ""},
 		{"nothing affects it: OK, never 'EOL' or 'behind target'", in, fetched, nil,
 			LevelOK, "", "", ActionNone, "Up to date", "", "Upgrade"},
 		{"no Ubuntu data yet = Unknown", in, &upstream.Info{}, nil, LevelUnknown, "no Ubuntu security data yet", "", ActionCheck, "Check manually", "", ""},
@@ -95,5 +96,32 @@ func TestComponentActionApt(t *testing.T) {
 	}
 	if a := ComponentAction(insts, nil); a.Kind != ActionApt || !strings.Contains(a.Why, "CVE-2024-6387") {
 		t.Errorf("component action: %+v", a)
+	}
+}
+
+// Review fix #5: a component with images and Ubuntu's apt package (rclone). The headline follows the worst
+// instance's kind of step: an apt update can't be fixed by pulling an image, and an image step's why must
+// not quote the apt package's CVEs.
+func TestComponentActionMixed(t *testing.T) {
+	image := ScoredInstance{Score: Score{Level: LevelLow, Reasons: []Reason{{LevelLow, "patch available: 1.68.2"}}},
+		Action: Action{Kind: ActionPatch, Text: "Patch to 1.68.2", Why: "patch release", To: "1.68.2"}}
+	aptCrit := ScoredInstance{Score: Score{Level: LevelCritical, Reasons: []Reason{{LevelCritical, "CVE-1 (high, Ubuntu)"}}},
+		Action: Action{Kind: ActionApt, Text: "Update with apt: apt install --only-upgrade rclone", Why: "fixes CVE-1 (high), in 1.60.1+dfsg-3ubuntu0.24.04.6 — then restart the service"}}
+	target := &policy.Target{Line: "1.68", Version: "1.68.2", Policy: "lts-or-n-1"}
+
+	a := ComponentAction([]ScoredInstance{image, aptCrit}, target)
+	if a.Kind != ActionApt || !strings.Contains(a.Why, "CVE-1") || !strings.Contains(a.Why, "images: patch to 1.68.2") {
+		t.Errorf("apt worst: %+v", a)
+	}
+	aptLow := aptCrit
+	aptLow.Score = Score{Level: LevelLow}
+	imageHigh := image
+	imageHigh.Score = Score{Level: LevelHigh, Reasons: []Reason{{LevelHigh, "2 release lines behind"}}}
+	imageHigh.Action = Action{Kind: ActionUpgrade, Text: "Upgrade to 1.68.2", Why: "2 release lines behind", To: "1.68.2"}
+	aptMed := aptCrit
+	aptMed.Score = Score{Level: LevelMedium, Reasons: []Reason{{LevelMedium, "CVE-2"}, {LevelMedium, "CVE-3"}, {LevelMedium, "CVE-4"}}}
+	a = ComponentAction([]ScoredInstance{aptMed, imageHigh, aptLow}, target)
+	if a.Kind != ActionUpdate || strings.Contains(a.Why, "Ubuntu") || strings.Contains(a.Why, "CVE-1") {
+		t.Errorf("image worst: the why must come from an image step: %+v", a)
 	}
 }
