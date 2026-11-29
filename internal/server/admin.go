@@ -523,3 +523,19 @@ func (s *Server) agentManifest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="agent.yaml"`)
 	w.Write([]byte(m))
 }
+
+// hostCompose is the Compose file for a Docker host's agent (milestone 16), with the configured image.
+func (s *Server) hostCompose(w http.ResponseWriter, r *http.Request) {
+	st, err := s.loadSettings(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	m := deploy.HostCompose
+	if st.AgentImage != "" { // validated by reImage on save
+		m = strings.Replace(m, deploy.AgentImagePlaceholder, "image: "+st.AgentImage, 1)
+	}
+	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="compose.yaml"`)
+	w.Write([]byte(m))
+}

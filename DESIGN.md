@@ -761,6 +761,11 @@ image (or the one that does is rejected).
   is anchored and matches the **path only** (query strings like `?all=1` pass), inspect/logs/`_ping`/`..`
   tricks get 403, other methods 405, and `/events` streams live through it (an event arrives within the second). `socket-proxy` is a built-in catalog
   component, so Owl says when the proxy needs an upgrade.
+- The Compose file is `deploy/host/compose.yaml` (embedded, served signed-in at `GET /api/v1/agent/host-compose`
+  with the configured agent image; `deploy/embed_test.go` pins its security properties). socket-proxy 1.13.2,
+  pinned by the Docker Hub index digest (ghcr.io's index differs only in its attestation manifests; the
+  platform images are identical). 1.14.0 (2026-11-21) only fixes streamed POST bodies — not needed.
+  `DOCKER_HOST` must be `tcp://` (the agent refuses `unix://`: it never uses the socket itself).
 - **No Docker SDK** in the agent (~100 packages: containerd, gRPC, OpenTelemetry): a small stdlib HTTP client
   with only the fields Owl uses. API version negotiated via `/version` (min of engine and agent); engines below
   API 1.41 (Docker 20.10) are refused with a clear message.

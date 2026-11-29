@@ -124,6 +124,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/tenants", s.listTenants)
 	mux.HandleFunc("GET /api/v1/settings", s.getSettings)
 	mux.HandleFunc("GET /api/v1/agent/manifest", s.agentManifest)
+	mux.HandleFunc("GET /api/v1/agent/host-compose", s.hostCompose)
 	// Admin: cluster management, stages, tenants, overrides, settings. JSON-only bodies (decodeJSON).
 	mux.HandleFunc("POST /api/v1/clusters", s.requireAdmin(s.createCluster))
 	mux.HandleFunc("PATCH /api/v1/clusters/{name}", s.requireAdmin(s.updateCluster))
