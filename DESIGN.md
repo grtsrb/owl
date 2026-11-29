@@ -914,14 +914,18 @@ image (or the one that does is rejected).
 - **Mount**: the generated Compose file always gives the agent container `/var/lib/dpkg:/host/dpkg:ro` — the
   **directory**, because dpkg replaces `status` by rename and a file bind mount would keep the old inode; the
   proxy gets nothing. No setting. A host without dpkg (Docker Desktop, dind) has an empty directory = no
-  packages. Existing hosts pick it up with the new Compose file.
+  packages. Existing hosts pick it up with the new Compose file. The source is `${DPKG_DIR:-/var/lib/dpkg}` (Docker
+  Desktop refuses paths it doesn't share — the dev Mac sets `DPKG_DIR`). `host.packageDB` = "dpkg" when the agent read
+  the file ("" = not mounted / no dpkg / older agent), so the UI can say why a host shows no packages.
 - **What the agent sends**: for each *watched* package dpkg lists as installed (`install ok installed`;
   removed-but-config `rc` skipped): package name, `Source:` name (OSV keys Ubuntu advisories on the source
   package: `openssh-server` → `openssh`) and version (`1:9.6p1-3ubuntu13.16`) — nothing else from the file
   (no descriptions, maintainers, file lists), never the whole list. The **watched list** comes in the ingest
   reply (already authenticated by the agent token; no new endpoint): the agent filters with it from its next
   push on, so the first push after a start has no packages and the follow-up comes right after. Old agents
-  ignore it. Wire contract additive, `SchemaVersion` stays 1.
+  ignore it. Wire contract additive, `SchemaVersion` stays 1. The **server also drops** whatever it didn't ask for
+  (and entries that aren't valid dpkg names/versions) before storing — a modified agent can't get a host's whole
+  package list stored. The agent reads at most 64 MB of `status` and keeps at most 2000 watched names.
 - **Catalog**: new field `packages:` (installed package names) on a component; several packages of one
   component (`strongswan`, `strongswan-swanctl`, `charon-systemd`) are one instance, version from the source
   package (built together). Per package the catalog says **Ubuntu build** or **vendor build**; for a name
