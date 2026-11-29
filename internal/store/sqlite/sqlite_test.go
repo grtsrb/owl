@@ -308,7 +308,7 @@ func TestHostEngine(t *testing.T) {
 	if _, err := db.Ingest(ctx, h.ID, sn("A", "27.5.1", "Ubuntu 22.04.5 LTS")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Ingest(ctx, h.ID, sn("B", "27.5.1", "Ubuntu 22.04.5 LTS")); !errors.Is(err, store.ErrOtherEngine) {
+	if _, err := db.Ingest(ctx, h.ID, sn("B", "27.5.1", "Ubuntu 22.04.5 LTS")); !errors.Is(err, store.ErrOtherSource) {
 		t.Fatalf("second engine: %v", err)
 	}
 	if c, _ := db.GetCluster(ctx, "aws-gitlab"); c.OtherEngineID != "B" || c.OtherEngineAt == nil || c.EngineID != "A" {
@@ -347,5 +347,51 @@ func TestHostEngine(t *testing.T) {
 	// Existing clusters keep kind cluster.
 	if c, _ := db.CreateCluster(ctx, "it-aws-prod", store.StageLive, "IT"); c.Kind != store.KindCluster {
 		t.Errorf("kind = %q", c.Kind)
+	}
+}
+
+// Milestone 16.1: a cluster's token belongs to the first cluster (kube-system UID) that pushes with it; agents
+// without an ID (before 16.1) aren't checked and don't clear the binding.
+func TestClusterIdentity(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c, err := db.CreateCluster(ctx, "it-aws-prod", store.StageLive, "IT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sn := func(id string) *snapshot.Snapshot {
+		return &snapshot.Snapshot{SchemaVersion: 1, Cluster: snapshot.Cluster{KubernetesVersion: "v1.33.6", ID: id}}
+	}
+	for _, id := range []string{"uid-a", "", "uid-a"} {
+		if _, err := db.Ingest(ctx, c.ID, sn(id)); err != nil {
+			t.Fatalf("push %q: %v", id, err)
+		}
+	}
+	if _, err := db.Ingest(ctx, c.ID, sn("uid-b")); !errors.Is(err, store.ErrOtherSource) {
+		t.Fatalf("second cluster: %v", err)
+	}
+	if got, _ := db.GetCluster(ctx, "it-aws-prod"); got.EngineID != "uid-a" || got.OtherEngineID != "uid-b" {
+		t.Errorf("binding: %+v", got)
+	}
+	if _, err := db.db.ExecContext(ctx, "UPDATE clusters SET last_seen_at=? WHERE id=?",
+		now().Add(-store.EngineTakeover-time.Minute).Format(ts), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Ingest(ctx, c.ID, sn("uid-b"))
+	if err != nil {
+		t.Fatalf("takeover: %v", err)
+	}
+	if len(res.Changes) != 1 || res.Changes[0].Type != store.ChangeClusterReplaced {
+		t.Errorf("takeover changes: %+v", res.Changes)
+	}
+	if err := db.RotateToken(ctx, c.ID, "fresh", "p"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Ingest(ctx, c.ID, sn("uid-c")); err != nil {
+		t.Errorf("after rotate a new cluster may push: %v", err)
 	}
 }

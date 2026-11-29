@@ -197,8 +197,9 @@ The snapshot carries no cluster identity — the server derives it from the toke
 has a `host` block (engine version and platform, OS, kernel, architecture, engine ID) and workloads of kind
 `compose` / `container`; a cluster's has Kubernetes data. A snapshot that doesn't fit the token's kind is
 refused (`400`). Other answers: `429` + `Retry-After` — more than one push per 30 s for this cluster or host;
-`409` — a host's token used by a second Docker engine while the first is active (rotate the token, or give
-the other machine its own host).
+`409` — a host's token used by a second Docker engine, or a cluster's token by a second cluster (its
+`cluster.id`, the `kube-system` namespace UID), while the first is active (rotate the token, or give the
+other machine or cluster its own entry).
 
 ## Policies 🔒
 
@@ -223,8 +224,8 @@ Policies: `lts-or-n-1`, `lts`, `latest`, `n-1`, `n-2` (any `n-<0..10>`), `pin:<v
 
 A cluster in `GET /clusters` (signed in) has `kind`, and for a host `host: {engineVersion, enginePlatform,
 operatingSystem, osVersion, kernelVersion, architecture, engineNote?, osNote?}` (a note says why that part
-isn't scored), `events` (the agent pushes on changes), `otherEngineAt` (a second engine was refused within the
-hour) and `refusedPushes: {count, last}` (pushes refused for coming too often within the hour).
+isn't scored), `events` (the agent pushes on changes — hosts and clusters), `otherEngineAt` (a second engine or cluster
+was refused within the hour) and `refusedPushes: {count, last}` (pushes refused for coming too often within the hour).
 `GET /agent/host-compose` (public, like `/agent/manifest`) is the host agent's Compose file with the
 configured agent image.
 ## Stages, tenants 🔒

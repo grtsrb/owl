@@ -27,16 +27,28 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: owl-agent-read
+# Read-only. `watch` (milestone 16.1) lets the agent push right after a change; without it the agent pushes
+# every interval. kube-system is read only for its UID: the cluster's identity ("one token, one cluster").
 rules:
   - apiGroups: [""]
-    resources: [pods, nodes]
+    resources: [pods]
     verbs: [get, list]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [kube-system]
+    verbs: [get]
   - apiGroups: [apps]
     resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs]
     verbs: [get, list]
   - apiGroups: [batch]
-    resources: [jobs, cronjobs]
-    verbs: [get, list]
+    resources: [cronjobs]
+    verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

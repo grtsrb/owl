@@ -305,3 +305,23 @@ func TestHostExportImport(t *testing.T) {
 		t.Errorf("kind after import: %q", c.Kind)
 	}
 }
+
+// Milestone 16.1: a cluster's token used by a second cluster (another kube-system UID) gets 409 with a
+// cluster wording, and the cluster shows the refused push.
+func TestClusterSecondCluster(t *testing.T) {
+	srv, _, _ := setup(t)
+	_, out := call(t, "POST", srv.URL+"/api/v1/clusters", `{"name":"it-new","stage":"live","tenant":"IT"}`, true)
+	token := out["token"].(string)
+	snap := func(id string) *snapshot.Snapshot {
+		return &snapshot.Snapshot{SchemaVersion: snapshot.SchemaVersion, Cluster: snapshot.Cluster{KubernetesVersion: "v1.33.6", ID: id}}
+	}
+	if code := push(t, srv.URL, token, snap("uid-a")); code != http.StatusAccepted {
+		t.Fatalf("first cluster: %d", code)
+	}
+	if code := push(t, srv.URL, token, snap("uid-b")); code != http.StatusConflict {
+		t.Fatalf("second cluster: %d, want 409", code)
+	}
+	if c := findCluster(t, srv.URL, "it-new"); c["otherEngineAt"] == nil {
+		t.Errorf("the refused cluster isn't shown: %v", c)
+	}
+}

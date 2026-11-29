@@ -53,6 +53,9 @@ type Cluster struct {
 	// KubernetesVersion is the API server's gitVersion, e.g. "v1.30.4+rke2r1".
 	KubernetesVersion string `json:"kubernetesVersion"`
 	Nodes             []Node `json:"nodes"`
+	// ID identifies the cluster for the "one token, one cluster" check: the kube-system namespace's UID
+	// (fixed for the cluster's life). Empty from agents before milestone 16.1 (not checked).
+	ID string `json:"id,omitempty"`
 }
 
 type Node struct {

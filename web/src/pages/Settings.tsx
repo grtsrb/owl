@@ -212,10 +212,14 @@ function Status({ c }: { c: Cluster }) {
     <span className="row" style={{ gap: 6 }}>
       <span style={{ whiteSpace: "nowrap" }}><span className={`dot ${stale ? "lvl-high" : "lvl-ok"}`} aria-hidden /> {ago(c.lastSeenAt)}</span>
       {stale && <Tag tone="warn" title="No report for 45+ minutes (agents push every 15)">stale</Tag>}
-      {!stale && c.kind === "host" && (c.events
-        ? <Tag tone="ok" title="The agent watches Docker events and pushes right after a change">live</Tag>
-        : <Tag tone="neutral" title="The agent only pushes every 15 minutes: its event stream isn't connected (is GET /events allowed by socket-proxy?)">polling only</Tag>)}
-      {c.otherEngineAt && <Tag tone="warn" title={`Another Docker engine pushed with this token ${ago(c.otherEngineAt)} and was refused: the token is used on two machines.`}>second engine</Tag>}
+      {!stale && (c.events
+        ? <Tag tone="ok" title={c.kind === "host" ? "The agent watches Docker events and pushes right after a change" : "The agent watches the cluster's workloads and nodes and pushes right after a change"}>live</Tag>
+        : <Tag tone="neutral" title={c.kind === "host"
+          ? "The agent only pushes every 15 minutes: its event stream isn't connected (is GET /events allowed by socket-proxy?)"
+          : "The agent only pushes every 15 minutes: update the agent image and re-apply agent.yaml so it may watch the cluster"}>polling only</Tag>)}
+      {c.otherEngineAt && (c.kind === "host"
+        ? <Tag tone="warn" title={`Another Docker engine pushed with this token ${ago(c.otherEngineAt)} and was refused: the token is used on two machines.`}>second engine</Tag>
+        : <Tag tone="warn" title={`Another Kubernetes cluster pushed with this token ${ago(c.otherEngineAt)} and was refused: the token Secret is applied in two clusters.`}>second cluster</Tag>)}
       {c.refusedPushes && <Tag tone="warn" title={`${c.refusedPushes.count} pushes refused in the last hour for coming too often`}>pushing too often</Tag>}
     </span>
   );

@@ -316,10 +316,16 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res, err := s.Store.Ingest(r.Context(), cluster.ID, &snap)
-	if errors.Is(err, store.ErrOtherEngine) {
-		s.Log.Warn("host snapshot refused: token used by a second Docker engine", "host", cluster.Name)
-		httpError(w, http.StatusConflict, fmt.Sprintf("host %q already reports from another Docker engine with this token — "+
-			"give this machine its own host in Owl, or rotate the token if Docker on the host was reinstalled", cluster.Name))
+	if errors.Is(err, store.ErrOtherSource) {
+		if cluster.Kind == store.KindHost {
+			s.Log.Warn("host snapshot refused: token used by a second Docker engine", "host", cluster.Name)
+			httpError(w, http.StatusConflict, fmt.Sprintf("host %q already reports from another Docker engine with this token — "+
+				"give this machine its own host in Owl, or rotate the token if Docker on the host was reinstalled", cluster.Name))
+		} else {
+			s.Log.Warn("cluster snapshot refused: token used by a second cluster", "cluster", cluster.Name)
+			httpError(w, http.StatusConflict, fmt.Sprintf("cluster %q already reports from another Kubernetes cluster with this token — "+
+				"give this cluster its own entry in Owl, or rotate the token if the cluster was rebuilt", cluster.Name))
+		}
 		return
 	} else if err != nil {
 		s.fail(w, err)
@@ -478,7 +484,7 @@ type clusterJSON struct {
 	Host *hostJSON `json:"host,omitempty"`
 	// Events: the agent pushes on changes (else it only polls every interval).
 	Events bool `json:"events"`
-	// OtherEngineAt: a push from a second Docker engine with this host's token was refused (within the hour).
+	// OtherEngineAt: a push from a second Docker engine / cluster with this token was refused (within the hour).
 	OtherEngineAt *time.Time `json:"otherEngineAt,omitempty"`
 	// RefusedPushes: pushes refused for coming too often within the last hour (nil = none).
 	RefusedPushes *refusedJSON `json:"refusedPushes,omitempty"`

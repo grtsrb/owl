@@ -214,10 +214,12 @@ kubectl -n owl create secret generic owl-agent \
 
 - namespace `owl`, service account `owl-agent`,
 - ClusterRole `owl-agent-read`: `get`/`list` on pods, nodes, deployments, statefulsets, daemonsets,
-  replicasets, jobs, cronjobs — **no Secrets, no ConfigMaps, no write verbs**,
+  replicasets, jobs, cronjobs; `watch` on nodes, deployments, statefulsets, daemonsets, replicasets and
+  cronjobs (to push right after a change); `get` on the `kube-system` namespace only (its UID identifies
+  the cluster) — **no Secrets, no ConfigMaps, no write verbs**,
 - Deployment `owl-agent` (1 replica, non-root, read-only root filesystem, all capabilities dropped),
-  reporting every 15 minutes (`OWL_INTERVAL`), reading `OWL_SERVER_URL` and `OWL_TOKEN` from the
-  `owl-agent` Secret.
+  pushing right after a change (at most once a minute) and every 15 minutes (`OWL_INTERVAL`), reading
+  `OWL_SERVER_URL` and `OWL_TOKEN` from the `owl-agent` Secret.
 
 > **Why:** the agent only pushes and only reads. The server never connects into your clusters and stores no kubeconfigs, so a compromised Owl can't reach them, and the agent's role can't read Secrets or change anything. The token sits in a Secret you apply from a file, never in a URL or a command line.
 
@@ -353,6 +355,8 @@ including keeping users in a `users.yaml` (`owl users plan/apply`) and failing C
    in each cluster (or `kubectl -n owl set image deploy/owl-agent agent=<image>`).
    Agents set up before the slim image still run the full `owl` image — that keeps working; switch them
    to `owl-agent` with the same command.
+   Re-apply `agent.yaml` (not only the image) when its ClusterRole changed — e.g. for pushes on changes:
+   with an older one the agent keeps working, reports every 15 minutes, and Settings shows **polling only**.
 
 Agents and servers of different versions work together as long as the snapshot schema version is
 the same; the server rejects an incompatible agent with a clear `400` in the agent's logs.

@@ -2,6 +2,18 @@
 
 What each milestone shipped. Newest first.
 
+## Pushes on changes for clusters (milestone 16.1)
+
+- **Clusters push right after a change**, like hosts: an image changed, a workload added, removed or scaled
+  to/from 0, a rollout finished, a node upgraded — at most once a minute, plus every 15 minutes. Autoscaling,
+  pod restarts and Jobs don't push. Settings shows **live** or **polling only**.
+- **Upgrade: re-apply `agent.yaml`** — the ClusterRole gains `watch` (still read-only) and `get` on the
+  `kube-system` namespace only. With an older `agent.yaml` the agent keeps working and polls.
+- **One token, one cluster**: a second cluster pushing with a cluster's token is refused (`409`) and shown
+  (**second cluster**); after an hour of silence the new one takes over (History: "new cluster").
+- Pods that are terminating no longer count as running (a finished rollout no longer shows "in progress"
+  until the next push).
+
 ## Docker hosts (milestone 16)
 
 - **Docker / Compose hosts report like clusters**: Settings → Clusters & hosts → **Add host** gives a `.env`

@@ -120,11 +120,18 @@ function FlagLegend({ rows }: { rows: WorkloadRow[] }) {
   );
 }
 
-/** Problems with a source's agent: a second Docker engine with the same token, pushes refused for coming too often. */
+/** Problems with a source's agent: a second Docker engine / cluster with the same token, pushes refused for coming too often. */
 export function SourceWarnings({ cl }: { cl: Cluster }) {
   return (
     <>
-      {cl.otherEngineAt && (
+      {cl.otherEngineAt && cl.kind !== "host" && (
+        <div className="callout warn">
+          Another Kubernetes cluster pushed with this cluster's token {ago(cl.otherEngineAt)} and was refused — the token
+          Secret was applied in a second cluster. Give that cluster its own entry in Owl; if this cluster was rebuilt,
+          rotate the token (Settings → Clusters &amp; hosts).
+        </div>
+      )}
+      {cl.otherEngineAt && cl.kind === "host" && (
         <div className="callout warn">
           Another Docker engine pushed with this host's token {ago(cl.otherEngineAt)} and was refused — the token was
           copied to a second machine. Give that machine its own host in Owl; if Docker on this host was reinstalled,

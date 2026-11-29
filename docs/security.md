@@ -53,12 +53,18 @@ What Owl can see, what it stores and sends, and how to run it safely.
 
 ## The agent
 
-- **Read-only**: its ClusterRole allows only `get` and `list` on pods, nodes, deployments,
-  statefulsets, daemonsets, replicasets, jobs and cronjobs. **No Secrets, no ConfigMaps, no write
-  verbs.** The role is defined once, in the agent manifest Owl serves (Settings → Clusters & hosts, or
+- **Read-only**: its ClusterRole allows only `get`, `list` and `watch` on pods, nodes, deployments,
+  statefulsets, daemonsets, replicasets, jobs and cronjobs (`watch` only where it follows changes), plus
+  `get` on the one namespace `kube-system` (its UID identifies the cluster). **No Secrets, no ConfigMaps,
+  no write verbs.** The role is defined once, in the agent manifest Owl serves (Settings → Clusters & hosts, or
   `/api/v1/agent/manifest`), and matches exactly what the agent reads.
 - **Push-only**: the agent connects out to the server. The server never connects into a cluster and
-  never stores kubeconfigs.
+  never stores kubeconfigs. Watching is still the agent reading: it follows changes to the workloads and
+  nodes it already lists, and the same full snapshot is pushed after them.
+- **One token, one cluster**: a cluster's token belongs to the first cluster (by `kube-system` UID) that
+  pushes with it. A second cluster with the same token Secret is refused (`409`) while the first is active,
+  and the cluster shows a warning; after an hour of silence (cluster rebuilt) the new one takes over;
+  rotating the token resets it. Agents older than this check send no UID and aren't checked.
 - Sends only: Kubernetes version, node info (name, kubelet/OS/kernel/runtime version, architecture),
   and per workload its kind, namespace, name, replica count, container names and images, running
   image digests and pod counts. **No environment variables, no configs, no logs.**
