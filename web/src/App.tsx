@@ -79,7 +79,7 @@ function Shell() {
         <nav className="side" aria-label="Main">
           <NavLink to="/" className="brand"><span className="brand-mark"><Icon.logo /></span>Owl</NavLink>
           <NavItem to="/" end icon={<Icon.overview />}>Overview</NavItem>
-          <NavItem to="/clusters" icon={<Icon.clusters />}>Clusters</NavItem>
+          <NavItem to="/clusters" icon={<Icon.clusters />}>Clusters &amp; hosts</NavItem>
           <NavItem to="/changes" icon={<Icon.changes />}>Changes</NavItem>
           <NavItem to="/vulns" icon={<Icon.shield />}>Vulnerabilities</NavItem>
           <NavItem to="/settings" icon={<Icon.settings />}>Settings</NavItem>

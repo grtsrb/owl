@@ -22,6 +22,8 @@ What each milestone shipped. Newest first.
 - Image scanning covers host images; an image only hosts run that Docker Hub refuses anonymously is
   explained as "built on the host, or a private repository".
 - Built-ins: Docker Engine, 7 OSes, GitLab, Sentry (self-hosted), rclone, socket-proxy.
+- The **Clusters & hosts** page (renamed in the menu and in Settings) shows Kubernetes clusters and Docker
+  hosts in two sections.
 - Dev: `make hosts-up` / `hosts-down`.
 
 ## Security: registry names checked by what they resolve to

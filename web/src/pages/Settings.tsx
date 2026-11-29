@@ -20,7 +20,7 @@ type M = { ok: boolean; text: string } | null;
 
 type Section = { id: string; label: string; admin?: boolean };
 const GROUPS: { title: string; items: Section[] }[] = [
-  { title: "Inventory", items: [{ id: "clusters", label: "Clusters" }, { id: "stages", label: "Stages & tenants" },
+  { title: "Inventory", items: [{ id: "clusters", label: "Clusters & hosts" }, { id: "stages", label: "Stages & tenants" },
     { id: "catalog", label: "Catalog" }, { id: "policy", label: "Version policy" }] },
   { title: "Integrations", items: [{ id: "notifications", label: "Notifications", admin: true }, { id: "summaries", label: "Claude summaries", admin: true },
     { id: "registries", label: "Registries", admin: true }] },
@@ -387,7 +387,7 @@ function TokenDialog({ cluster, token, rotated, serverURL, onClose }: {
   return (
     <Dialog title={rotated ? `New token for ${cluster}` : `Install the agent on ${cluster}`}>
       <div className="callout warn"><Icon.warn /><span><b>Shown only once.</b> After you close this, the token can't be seen again. If you lose it, rotate the token.</span></div>
-      {!serverURL && <div className="callout warn"><Icon.warn /><span>No server URL is set (Settings → Clusters), so the Secret contains a placeholder. Edit it before applying.</span></div>}
+      {!serverURL && <div className="callout warn"><Icon.warn /><span>No server URL is set (Settings → Clusters &amp; hosts), so the Secret contains a placeholder. Edit it before applying.</span></div>}
       <div className="stack">
         <h2>1 · The token Secret</h2>
         <div className="row">

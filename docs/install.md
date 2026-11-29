@@ -168,7 +168,7 @@ you're signed in. Then:
    the link by email; otherwise copy it and send it yourself (e.g. on Mattermost).
 2. **Settings → Stages & tenants**: adjust the stage list and order (default `staging → prelive → live`).
 3. On the same page, add your tenants (e.g. `IT`, `DS`).
-4. **Settings → Clusters → Agent settings**: set the **agent image** (`owl-agent`, as pushed above) and the
+4. **Settings → Clusters & hosts → Agent settings**: set the **agent image** (`owl-agent`, as pushed above) and the
    **server URL** agents use (usually the same as `OWL_PUBLIC_URL`).
 5. Optional: **Settings → Version policy** — change the global default if `lts-or-n-1` doesn't fit.
 
@@ -176,7 +176,7 @@ you're signed in. Then:
 
 ### From the UI (recommended)
 
-**Settings → Clusters → Add cluster**: enter name, stage, tenant. Download both files and apply them
+**Settings → Clusters & hosts → Add cluster**: enter name, stage, tenant. Download both files and apply them
 with the cluster's kube context:
 
 ```bash
@@ -186,7 +186,7 @@ rm agent-secret-<cluster>.yaml          # the token is in the cluster now
 ```
 
 The first report arrives within about 30 seconds; the cluster then shows its workload count in
-**Clusters**.
+**Clusters & hosts**.
 
 ### From the command line
 
@@ -365,5 +365,5 @@ the same; the server rejects an incompatible agent with a clear `400` in the age
 kubectl delete -f agent.yaml     # namespace, RBAC, Deployment (and the Secret, via the namespace)
 ```
 
-Then delete the cluster in **Settings → Clusters** (export it first if you want to keep its history),
+Then delete the cluster in **Settings → Clusters & hosts** (export it first if you want to keep its history),
 or **Rotate token** if you only want to cut it off and keep the data.

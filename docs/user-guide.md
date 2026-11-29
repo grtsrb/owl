@@ -6,7 +6,7 @@ A tour of the web UI. For what the levels, notes and drift mean, see [Concepts](
 - [Layout](#layout)
 - [Overview](#overview)
 - [Component page](#component-page)
-- [Clusters](#clusters)
+- [Clusters & hosts](#clusters--hosts)
 - [Cluster page](#cluster-page)
 - [Changes](#changes)
 - [Settings](#settings)
@@ -27,7 +27,7 @@ bottom of the sidebar leads to **Account** and **Sign out**.
 
 ## Layout
 
-The sidebar has **Overview**, **Clusters**, **Changes**, **Settings** and **Docs**; at the bottom it shows who
+The sidebar has **Overview**, **Clusters & hosts**, **Changes**, **Settings** and **Docs**; at the bottom it shows who
 you're signed in as, your role, and **Sign out**. The UI follows your OS light/dark setting.
 
 **Viewers** can see everything. **Admins** can also change things; for viewers, buttons that change
@@ -90,9 +90,10 @@ Open from any component name. Shows:
 The Overview's side panel and **Top actions** show the summary's headline and upgrade risk when one
 exists.
 
-## Clusters
+## Clusters & hosts
 
-Every registered cluster and Docker host (host icon) with its stage, tenant and agent status: *waiting for
+Two sections, **Kubernetes clusters** and **Docker hosts**, each with its count. Every registered cluster
+and host with its stage, tenant and agent status: *waiting for
 the first report*, or when it last reported and how many workloads it has. A cluster shows its Kubernetes
 version; a host its Docker Engine and OS, each with its status — or *not scored* with the reason in a
 tooltip (Docker from the OS's packages, Docker Desktop/OrbStack, Docker in a container). Click one for its
@@ -152,12 +153,12 @@ changes (old → new), Kubernetes version changes, and each cluster's first repo
 
 ## Settings
 
-A menu on the left (a dropdown on phones) in three groups: **Inventory** (Clusters, Stages & tenants,
+A menu on the left (a dropdown on phones) in three groups: **Inventory** (Clusters & hosts, Stages & tenants,
 Catalog, Version policy), **Integrations** (Notifications, Claude summaries) and **System** (Users,
-Backups & restore, Logs & audit). Only admins can change anything; viewers see Clusters, Stages &
+Backups & restore, Logs & audit). Only admins can change anything; viewers see Clusters & hosts, Stages &
 tenants, Catalog and Version policy read-only, and don't see the admin-only sections.
 
-### Clusters
+### Clusters & hosts
 
 - **Add cluster** — name, stage, tenant (you can create a new stage or tenant right there). You get:
   - `agent.yaml` — namespace, read-only RBAC and the agent Deployment, with your agent image filled in
@@ -339,7 +340,7 @@ in the header. It reopens the page you last read.
 - Hover a heading and click **#** to copy a link to that section — share it with anyone who can sign
   in to this Owl.
 - Code blocks have a **Copy** button.
-- A small **?** next to a page title (Overview, Changes, Clusters, and Settings → Catalog,
+- A small **?** next to a page title (Overview, Changes, Clusters & hosts, and Settings → Catalog,
   Notifications, Backups, Users) or the level legend opens the part of the docs that explains that
   feature. Back returns you to where you were.
 

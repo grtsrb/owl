@@ -447,3 +447,7 @@ label.btn.disabled { opacity: .45; cursor: not-allowed; }
 
 /* Docker hosts (milestone 16): the host icon next to a source's name. */
 .src-icon { display: inline-flex; vertical-align: -2px; margin-right: 5px; color: var(--muted, currentColor); opacity: .8; }
+/* Clusters & hosts page: one section per kind. */
+.src-section { margin-top: 20px; }
+.src-section > h2 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.src-section > h2 .subtle { margin: 0; font-weight: 400; }
