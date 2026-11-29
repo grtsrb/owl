@@ -59,6 +59,9 @@ export default function ClusterDetail() {
             <div><span>Engine status</span>{k8s ? <span className={`badge lvl-${k8s.level}`}>{k8s.text}</span> : <span className="subtle">{cl.host?.engineNote || "—"}</span>}</div>
             <div><span>OS</span><span className="mono">{cl.host?.operatingSystem || "—"}</span></div>
             <div><span>OS status</span>{os ? <span className={`badge lvl-${os.level}`}>{os.text}</span> : <span className="subtle">{cl.host?.osNote || "—"}</span>}</div>
+            <div><span>apt packages</span>{!cl.lastSeenAt ? "—" : cl.host?.packageDB === "dpkg"
+              ? <span title="Only packages Owl's catalog knows are reported — never the whole list.">{cl.host.packages ? `${cl.host.packages} tracked` : "none of the tracked ones installed"}</span>
+              : <span className="subtle" title="The agent can't read the host's package database: download the current Compose file (Settings → Clusters & hosts) — it mounts /var/lib/dpkg read-only — and run docker compose up -d. Hosts without apt report none.">not visible</span>}</div>
             <div><span>Workloads</span><span className="big">{workloadCount(rows)}</span></div>
           </div>
         ) : (

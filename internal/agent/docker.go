@@ -212,7 +212,7 @@ func (d *DockerCollector) Collect(ctx context.Context) (*snapshot.Snapshot, erro
 	if engine == "" {
 		engine = info.ServerVersion
 	}
-	db, pkgs, err := d.packages()
+	db, pkgs, pending, err := d.packages()
 	if err != nil && d.Log != nil { // the containers still count: report them without packages
 		d.Log.Warn("can't read the package database", "dir", d.DpkgDir, "err", err.Error())
 	}
@@ -223,7 +223,7 @@ func (d *DockerCollector) Collect(ctx context.Context) (*snapshot.Snapshot, erro
 		Host: &snapshot.Host{EngineVersion: engine, EnginePlatform: ver.Platform.Name, APIVersion: ver.APIVersion,
 			OperatingSystem: info.OperatingSystem, OSVersion: info.OSVersion, OSType: info.OSType,
 			KernelVersion: info.KernelVersion, Architecture: info.Architecture, EngineID: info.ID,
-			PackageDB: db, Packages: pkgs},
+			PackageDB: db, Packages: pkgs, PackagesPending: pending},
 		Workloads: dockerWorkloads(containers, images),
 		Events:    d.live.Load(),
 	}, nil

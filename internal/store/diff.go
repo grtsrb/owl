@@ -78,3 +78,45 @@ func Diff(old, new []ImageRow) []Change {
 	})
 	return out
 }
+
+// PackageKind / PackageNamespace: how apt packages appear in History (and the inventory).
+const (
+	PackageKind      = "package"
+	PackageNamespace = "apt"
+)
+
+// DiffPackages compares a host's watched packages between two pushes (milestone 17): installed, removed,
+// version changed. Callers only diff two pushes that both read the package database.
+func DiffPackages(old, new []snapshot.Package) []Change {
+	was := map[string]string{}
+	for _, p := range old {
+		was[p.Name] = p.Version
+	}
+	is := map[string]string{}
+	for _, p := range new {
+		is[p.Name] = p.Version
+	}
+	var out []Change
+	ch := func(t ChangeType, name, o, n string) {
+		out = append(out, Change{Type: t, Namespace: PackageNamespace, Kind: PackageKind, Workload: name, OldValue: o, NewValue: n})
+	}
+	for _, p := range new {
+		switch o, ok := was[p.Name]; {
+		case !ok:
+			ch(ChangeAdded, p.Name, "", p.Version)
+		case o != p.Version:
+			ch(ChangePackageVersion, p.Name, o, p.Version)
+		}
+		delete(was, p.Name)
+	}
+	for _, p := range old {
+		if _, ok := is[p.Name]; !ok {
+			if _, still := was[p.Name]; still {
+				ch(ChangeRemoved, p.Name, p.Version, "")
+				delete(was, p.Name)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Workload < out[j].Workload })
+	return out
+}

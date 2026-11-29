@@ -112,7 +112,8 @@ func toClusterJSON(c *store.Cluster) clusterJSON {
 	}
 	if h := c.Host; h != nil {
 		j.Host = &hostJSON{EngineVersion: h.EngineVersion, EnginePlatform: h.EnginePlatform, OperatingSystem: h.OperatingSystem,
-			OSVersion: h.OSVersion, KernelVersion: h.KernelVersion, Architecture: h.Architecture}
+			OSVersion: h.OSVersion, KernelVersion: h.KernelVersion, Architecture: h.Architecture,
+			PackageDB: h.PackageDB, Packages: len(h.Packages)}
 	}
 	if c.OtherEngineAt != nil && time.Since(*c.OtherEngineAt) <= store.EngineTakeover {
 		j.OtherEngineAt = c.OtherEngineAt

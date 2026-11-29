@@ -127,3 +127,69 @@ func TestReviewFixes(t *testing.T) {
 		t.Errorf("prefixed tag: %+v", id)
 	}
 }
+
+// Custom components with apt packages (milestone 17): packages instead of (or with) images; Ubuntu-only
+// ones need no GitHub; names are checked (they go to agents); built-in packages win, like images.
+func TestCustomPackages(t *testing.T) {
+	ng := Component{ID: "nginx-apt", Name: "nginx (apt)", Packages: []string{" Nginx ", "nginx-common"}, Ubuntu: "nginx"}
+	if err := ValidateCustom(&ng); err != nil {
+		t.Fatalf("Ubuntu-only package component: %v", err)
+	}
+	if ng.Packages[0] != "nginx" || !ng.Custom {
+		t.Errorf("not normalised: %+v", ng)
+	}
+	vendor := Component{ID: "caddy-deb", Name: "Caddy (deb)", Packages: []string{"caddy"}, GitHub: "caddyserver/caddy"}
+	if err := ValidateCustom(&vendor); err != nil {
+		t.Fatalf("vendor .deb component: %v", err)
+	}
+	for name, c := range map[string]Component{
+		"nothing to match":       {ID: "x", Name: "x", GitHub: "a/b"},
+		"package without source": {ID: "x", Name: "x", Packages: []string{"nginx"}},
+		"bad package name":       {ID: "x", Name: "x", Packages: []string{"nginx;rm"}, Ubuntu: "nginx"},
+		"package with arch":      {ID: "x", Name: "x", Packages: []string{"nginx:amd64"}, Ubuntu: "nginx"},
+		"duplicate package":      {ID: "x", Name: "x", Packages: []string{"nginx", "NGINX"}, Ubuntu: "nginx"},
+		"ubuntu without package": {ID: "x", Name: "x", Images: []string{"a/b"}, GitHub: "a/b", Ubuntu: "nginx"},
+		"bad ubuntu source":      {ID: "x", Name: "x", Packages: []string{"nginx"}, Ubuntu: "Nginx Source"},
+		"ubuntu-only with notes": {ID: "x", Name: "x", Packages: []string{"nginx"}, Ubuntu: "nginx", Notes: "x"}, // later checks still run
+		"ubuntu-only bad eol":    {ID: "x", Name: "x", Packages: []string{"nginx"}, Ubuntu: "nginx", EOL: "../x"},
+	} {
+		if err := ValidateCustom(&c); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	b, _ := Builtin()
+	mine := Component{ID: "my-ssh", Name: "My SSH", Packages: []string{"openssh-server"}, Ubuntu: "openssh"} // built-in's package
+	again := Component{ID: "nginx-2", Name: "nginx again", Packages: []string{"nginx"}, Ubuntu: "nginx"}     // claimed by a custom
+	for _, c := range []*Component{&mine, &again} {
+		if err := ValidateCustom(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cat, states := Merge(b, []Component{ng, mine, again})
+	got := map[string]CustomState{}
+	for _, s := range states {
+		got[s.ID] = s
+	}
+	if !got["nginx-apt"].Active || got["my-ssh"].Replaced != "openssh" || got["nginx-2"].Problem == "" {
+		t.Errorf("states: %+v", states)
+	}
+	if c := cat.ByPackage("nginx"); c == nil || c.ID != "nginx-apt" {
+		t.Errorf("nginx package: %+v", c)
+	}
+	if c := cat.ByPackage("openssh-server"); c == nil || c.ID != "openssh" {
+		t.Errorf("openssh-server must stay the built-in's: %+v", c)
+	}
+	if w := cat.WatchedPackages(); !contains(w, "nginx") || !contains(w, "nginx-common") {
+		t.Errorf("custom packages must be watched: %v", w)
+	}
+}
+
+func contains(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}

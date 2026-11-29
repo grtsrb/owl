@@ -13,6 +13,7 @@ const typeLabel: Record<string, [string, string]> = {
   kubernetes_version_changed: ["kubernetes", "info"],
   engine_version_changed: ["docker engine", "info"],
   os_changed: ["os", "info"],
+  package_changed: ["apt package", "info"],
   engine_replaced: ["new docker engine", "warn"],
   cluster_replaced: ["new cluster", "warn"],
   first_snapshot: ["first report", "neutral"],
@@ -31,7 +32,7 @@ export default function Changes() {
       <div className="page-head">
         <div>
           <h1>Changes<DocHelp to={DOC_HELP.changes} label="change history" /></h1>
-          <p className="muted">Image, Kubernetes, Docker Engine and OS version changes reported by the agents (template changes only), for the clusters and hosts selected above.</p>
+          <p className="muted">Image, Kubernetes, Docker Engine, OS and apt package version changes reported by the agents (template changes only), for the clusters and hosts selected above.</p>
         </div>
       </div>
       <Card>
@@ -56,7 +57,7 @@ function Row({ c, kind }: { c: Change; kind?: "cluster" | "host" }) {
       <td title={c.at}>{ago(c.at)}</td>
       <td style={{ whiteSpace: "nowrap" }}><SourceIcon kind={kind} />{c.cluster}</td>
       <td><Tag tone={tone}>{label}</Tag></td>
-      <td>{c.workload ? <>{c.namespace ? c.namespace + "/" : ""}{c.workload}<div className="subtle">{c.kind} · {c.container}</div></> : "—"}</td>
+      <td>{c.workload ? <>{c.namespace ? c.namespace + "/" : ""}{c.workload}<div className="subtle">{c.kind}{c.container ? " · " + c.container : ""}</div></> : "—"}</td>
       <td className="mono">
         {c.oldValue && <span className="old">{c.oldValue}</span>}
         {c.oldValue && c.newValue && " → "}

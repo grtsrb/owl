@@ -102,7 +102,8 @@ export default function ComponentPage() {
               </tbody>
             </table>
           </div>
-        ) : <Empty>No release data.</Empty>}
+        ) : d.component.ubuntu && !d.component.github ? <Empty>Ubuntu builds this package: Owl checks it against Ubuntu's security fixes (above), not release lines. Ubuntu's support for it is the OS's support.</Empty>
+          : <Empty>No release data.</Empty>}
       </Card>
     </>
   );
@@ -122,7 +123,10 @@ function Instances({ c }: { c: ComponentReport }) {
                 <td>{i.cluster}<div className="subtle">{i.stage} · {i.tenant}</div></td>
                 <td>
                   {i.namespace ? `${i.namespace}/${i.workload}` : "cluster"}
-                  <div className="subtle">{i.kind}{i.container ? ` · ${i.container}` : ""}{i.kind ? ` · ${i.desiredReplicas} replicas` : ""}</div>
+                  <div className="subtle">{i.kind}{i.container ? ` · ${i.container}` : ""}{i.kind && i.kind !== "package" ? ` · ${i.desiredReplicas} replicas` : ""}</div>
+                  {i.kind === "package" && (i.packageBuild === "vendor"
+                    ? <Tag tone="info" title={FLAG.aptVendor.title}>{FLAG.aptVendor.text}</Tag>
+                    : <Tag tone="info" title={FLAG.aptUbuntu.title + (i.distro ? ` (${i.distro.replace(/:/g, " ")})` : "")}>{FLAG.aptUbuntu.text}</Tag>)}
                   {i.notRolledOut
                     ? <Tag tone="warn" title={`${FLAG.notRolledOut.title}\n${runningText(i)}`}>{FLAG.notRolledOut.text}</Tag>
                     : (i.running?.length ?? 0) > 1 && <Tag tone="warn" title={`${FLAG.rollout.title}\n${runningText(i)}`}>{FLAG.rollout.text}</Tag>}
@@ -134,7 +138,7 @@ function Instances({ c }: { c: ComponentReport }) {
                   {i.score.reasons.length === 0 ? <span className="muted">At target, latest patch.</span> : <Reasons reasons={i.score.reasons} />}
                   {i.score.notes?.map((note, k) => <div key={k} className="subtle">ℹ {note}</div>)}
                 </td>
-                {vulnsAt && <td>{i.namespace ? <VulnCell images={vulnsAt(i)} /> : <span className="muted">—</span>}</td>}
+                {vulnsAt && <td>{i.namespace && i.kind !== "package" ? <VulnCell images={vulnsAt(i)} /> : <span className="muted">—</span>}</td>}
               </tr>
             ))}
           </tbody>
@@ -195,7 +199,7 @@ function ImageScans({ images }: { images: VulnImage[] }) {
   );
 }
 
-function Advisories({ d, confirmed }: { d: { version: string; advisories: Match[]; error?: string }[]; confirmed: string[] }) {
+function Advisories({ d, confirmed }: { d: { version: string; advisories: Match[]; error?: string; distro?: string }[]; confirmed: string[] }) {
   if (d.length === 0) return null;
   const isConfirmed = (a: Match) => [a.id, ...(a.aliases ?? [])].some((x) => confirmed.includes(x));
   return (
@@ -204,9 +208,9 @@ function Advisories({ d, confirmed }: { d: { version: string; advisories: Match[
         const affected = v.advisories.filter((a) => a.certain);
         const review = v.advisories.filter((a) => !a.certain);
         return (
-          <details key={v.version} className="adv-group" open={affected.some((a) => a.severity === "critical" || a.severity === "high")}>
+          <details key={v.version + (v.distro ?? "")} className="adv-group" open={affected.some((a) => a.severity === "critical" || a.severity === "high")}>
             <summary>
-              <span className="mono">{v.version}</span> — {v.error ? <span className="muted">{v.error}</span> : (
+              <span className="mono">{v.version}</span>{v.distro && <span className="subtle"> (Ubuntu's build, {v.distro.replace(/^Ubuntu:/, "").replace(/:LTS$/, " LTS")})</span>} — {v.error ? <span className="muted">{v.error}</span> : (
                 <>{affected.length} affecting{review.length > 0 && `, ${review.length} need review`}</>
               )}
             </summary>
@@ -216,7 +220,7 @@ function Advisories({ d, confirmed }: { d: { version: string; advisories: Match[
                 <tbody>
                   {[...affected, ...review].map((a) => (
                     <tr key={a.id}>
-                      <td><Tag tone={sevTone(a.severity)}>{a.severity || "unknown"}</Tag>{!a.certain && <Tag title="Upstream data doesn't say which versions are fixed">review</Tag>}{a.noFix && <Tag title="No fixed version listed">no fix</Tag>}</td>
+                      <td><Tag tone={sevTone(a.severity)}>{a.severity || "unknown"}</Tag>{!a.certain && <Tag title="Upstream data doesn't say which versions are fixed">review</Tag>}{a.noFix && <Tag title={v.distro ? "Ubuntu hasn't released a fix yet" : "No fixed version listed"}>no fix</Tag>}</td>
                       <td><a href={a.url} target="_blank" rel="noreferrer noopener" className="mono">{label(a)}</a>{isConfirmed(a) && <> <Tag tone="info" title="Trivy found this one in the running image too">Trivy: confirmed</Tag></>}<div className="subtle">{a.summary}</div></td>
                       <td className="mono" title={a.fixedIn?.length ? `All fixed versions: ${a.fixedIn.join(", ")}` : undefined}>
                         {a.relevantFix || a.fixedIn?.join(", ") || "—"}

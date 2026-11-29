@@ -66,27 +66,32 @@ func (d *DockerCollector) watchedSet() map[string]bool {
 	return d.watched
 }
 
-// packages reads the watched packages. db = "dpkg" when the status file was read; a missing directory
-// or file (an older Compose file, a host without dpkg) is no error.
-func (d *DockerCollector) packages() (db string, pkgs []snapshot.Package, err error) {
+// packages reads the watched packages. db = "dpkg" when the status file is readable; pending = it is, but
+// the server hasn't sent a watched list yet (nothing is known to report). A missing directory or file (an
+// older Compose file, a host without dpkg) is no error.
+func (d *DockerCollector) packages() (db string, pkgs []snapshot.Package, pending bool, err error) {
 	if d.DpkgDir == "" {
-		return "", nil, nil
+		return "", nil, false, nil
 	}
 	f, err := os.Open(filepath.Join(d.DpkgDir, "status"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil, nil
+		return "", nil, false, nil
 	} else if err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
 	defer f.Close()
-	found, err := dpkg.ParseStatus(f, d.watchedSet())
+	watched := d.watchedSet()
+	if watched == nil {
+		return "dpkg", nil, true, nil
+	}
+	found, err := dpkg.ParseStatus(f, watched)
 	if err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
 	for _, p := range found {
 		pkgs = append(pkgs, snapshot.Package{Name: p.Name, Source: p.Source, Version: p.Version})
 	}
-	return "dpkg", pkgs, nil
+	return "dpkg", pkgs, false, nil
 }
 
 // statusStamp identifies the status file's current version: dpkg rewrites it by rename, so the inode

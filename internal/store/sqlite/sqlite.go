@@ -663,11 +663,20 @@ func (d *DB) Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapsho
 		engineID = sourceID
 	}
 	if store.SourceKind(kind) == store.KindHost && snap.Host != nil {
-		h := snap.Host
+		h := *snap.Host
+		var old snapshot.Host
+		oldOK := !first && json.Unmarshal([]byte(oldHostInfo), &old) == nil
+		pending := h.PackagesPending
+		if pending {
+			// The agent just started and doesn't know what to report yet: keep what the host had.
+			h.Packages, h.PackageDB, h.PackagesPending = old.Packages, old.PackageDB, false
+		}
 		b, _ := json.Marshal(h)
 		hostInfo = string(b)
-		var old snapshot.Host
-		if !first && json.Unmarshal([]byte(oldHostInfo), &old) == nil {
+		if oldOK && !pending && old.PackageDB == "dpkg" && h.PackageDB == "dpkg" {
+			hostChanges = append(hostChanges, store.DiffPackages(old.Packages, h.Packages)...)
+		}
+		if oldOK {
 			if old.EngineVersion != h.EngineVersion {
 				hostChanges = append(hostChanges, store.Change{Type: store.ChangeEngineVersion, OldValue: old.EngineVersion, NewValue: h.EngineVersion})
 			}

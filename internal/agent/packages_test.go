@@ -82,16 +82,20 @@ func TestSetWatched(t *testing.T) {
 
 func TestPackagesOnlyWatched(t *testing.T) {
 	d := &DockerCollector{DpkgDir: dpkgDir(t, statusOld)}
-	db, pkgs, err := d.packages()
-	if err != nil || db != "dpkg" || len(pkgs) != 0 {
-		t.Errorf("nothing watched yet: %q %v %v", db, pkgs, err)
+	db, pkgs, pending, err := d.packages()
+	if err != nil || db != "dpkg" || len(pkgs) != 0 || !pending {
+		t.Errorf("no watched list yet = pending: %q %v %v %v", db, pkgs, pending, err)
 	}
 	d.SetWatched([]string{"openssh-server", "strongswan-swanctl", "not-installed"})
-	db, pkgs, err = d.packages()
+	db, pkgs, pending, err = d.packages()
 	want := []snapshot.Package{{Name: "openssh-server", Source: "openssh", Version: "1:9.6p1-3ubuntu13.3"},
 		{Name: "strongswan-swanctl", Source: "strongswan", Version: "5.9.13-2ubuntu4.24.04.1"}}
-	if err != nil || db != "dpkg" || !reflect.DeepEqual(pkgs, want) {
-		t.Errorf("got %q %+v %v", db, pkgs, err)
+	if err != nil || db != "dpkg" || pending || !reflect.DeepEqual(pkgs, want) {
+		t.Errorf("got %q %+v %v %v", db, pkgs, pending, err)
+	}
+	d.SetWatched([]string{}) // the server watches nothing: not pending, just none
+	if _, pkgs, pending, _ := d.packages(); pending || pkgs != nil {
+		t.Errorf("empty watched list: pending=%v %v", pending, pkgs)
 	}
 }
 
@@ -99,7 +103,7 @@ func TestPackagesNoDatabase(t *testing.T) {
 	for name, dir := range map[string]string{"off": "", "no directory": filepath.Join(t.TempDir(), "missing"), "no status file": t.TempDir()} {
 		d := &DockerCollector{DpkgDir: dir}
 		d.SetWatched([]string{"openssh-server"})
-		if db, pkgs, err := d.packages(); db != "" || pkgs != nil || err != nil {
+		if db, pkgs, pending, err := d.packages(); db != "" || pkgs != nil || pending || err != nil {
 			t.Errorf("%s: %q %v %v (an older Compose file or a host without dpkg is no error)", name, db, pkgs, err)
 		}
 	}
@@ -171,10 +175,10 @@ func TestPackagesPushLoop(t *testing.T) {
 	mu.Lock()
 	first, second, secondRaw := got[0], got[1], raws[1]
 	mu.Unlock()
-	if first.Host.PackageDB != "dpkg" || len(first.Host.Packages) != 0 {
-		t.Errorf("first push (nothing watched yet): %+v", first.Host)
+	if first.Host.PackageDB != "dpkg" || len(first.Host.Packages) != 0 || !first.Host.PackagesPending {
+		t.Errorf("first push (no watched list yet: pending): %+v", first.Host)
 	}
-	if len(second.Host.Packages) != 2 || second.Host.Packages[0].Version != "1:9.6p1-3ubuntu13.3" {
+	if second.Host.PackagesPending || len(second.Host.Packages) != 2 || second.Host.Packages[0].Version != "1:9.6p1-3ubuntu13.3" {
 		t.Errorf("second push: %+v", second.Host.Packages)
 	}
 	for _, leak := range []string{"secret-internal-tool", "Lots of text", "Description"} {

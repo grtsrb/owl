@@ -959,6 +959,18 @@ image (or the one that does is rejected).
   service"). Packages never in drift or summaries. `make catalog-check` knows Ubuntu-only components. Live check
   2026-11-29: today's 24.04 versions (openssh 13.20, strongswan 24.04.5, rclone 0.24.04.6) match **0** fixed
   advisories; older ones match 33 / 20 / 3 (regreSSHion high among them).
+- **Built (step 5)**: **agent restart** — its first push doesn't know the watched list yet, so it says
+  `packagesPending` and the server keeps the host's last packages (otherwise every restart dropped them for a minute:
+  report flap, removed/added in History). **History**: package installed / removed / version changed
+  (`package_changed`, label "apt package") — only between two pushes that both read dpkg (a push without the mount
+  is "unknown", never "removed"). Known noise: when the catalog learns a package, hosts that already had it record
+  "added" once. **Custom components** may list `packages` (Debian names, ≤ 20) and `ubuntu` (source package); images
+  or packages required; GitHub optional only for Ubuntu-only packages; built-in packages win (like images), a package
+  claimed by another custom one is refused (409). Preview shows the Ubuntu CVE record count (hosts report a new
+  package only after it's in the catalog, so there's no "running" preview). **UI**: flags "apt · Ubuntu" /
+  "apt · vendor" (no "scaled to 0" for packages), host header "apt packages: N tracked / not visible" (tooltip: update
+  the Compose file), component page advisories per version + Ubuntu release, Settings → Catalog shows/edits packages,
+  Copy as YAML includes them.
 - **Scoring a vendor build** (OpenZiti, rclone.org `.deb`): exactly like the component's image — GitHub
   releases / advisories, lines, policies, summaries — with the version from the package.
 - **Known limitation**: Owl sees what's **installed**, not what runs — after an upgrade the old sshd runs

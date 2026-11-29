@@ -179,6 +179,8 @@ const (
 	ChangeEngineVersion  ChangeType = "engine_version_changed"
 	ChangeOSVersion      ChangeType = "os_changed"
 	ChangeEngineReplaced ChangeType = "engine_replaced"
+	// ChangePackageVersion: an apt package's version changed (milestone 17; apt upgrade, unattended-upgrades).
+	ChangePackageVersion ChangeType = "package_changed"
 	// Milestone 16.1: a cluster's token now reports from another cluster (after EngineTakeover).
 	ChangeClusterReplaced ChangeType = "cluster_replaced"
 )

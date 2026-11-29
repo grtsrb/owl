@@ -531,6 +531,10 @@ type hostJSON struct {
 	// Ubuntu's packages — follows Ubuntu's support (not Docker's)".
 	EngineNote string `json:"engineNote,omitempty"`
 	OSNote     string `json:"osNote,omitempty"`
+	// PackageDB: "dpkg" when the agent reads the host's package database (milestone 17); "" = it doesn't
+	// (an older Compose file or agent, or not a dpkg system). Packages: how many watched packages it reported.
+	PackageDB string `json:"packageDB,omitempty"`
+	Packages  int    `json:"packages,omitempty"`
 }
 
 type refusedJSON struct {
@@ -829,6 +833,8 @@ type versionAdvisories struct {
 	Version    string           `json:"version"`
 	Advisories []upstream.Match `json:"advisories"`
 	Error      string           `json:"error,omitempty"`
+	// Distro: Ubuntu's build of an apt package — Ubuntu's advisories for that release (milestone 17).
+	Distro string `json:"distro,omitempty"`
 }
 
 // componentDetail: where the component runs, upstream info, and advisories per running version.
@@ -856,12 +862,18 @@ func (s *Server) componentDetail(w http.ResponseWriter, r *http.Request) {
 	if view != nil && s.Upstream != nil {
 		seen := map[string]bool{}
 		for _, in := range view.Instances {
-			if in.Version == "" || seen[in.Version] {
-				continue
+			ubuntu := in.PackageBuild == inventory.BuildUbuntu
+			key := in.Version + "\x00" + in.Distro
+			if in.Version == "" || seen[key] || ubuntu && in.Distro == "" {
+				continue // an Ubuntu build Owl can't place (not an Ubuntu host): its reason is on the instance
 			}
-			seen[in.Version] = true
+			seen[key] = true
 			va := versionAdvisories{Version: in.Version, Advisories: []upstream.Match{}}
 			switch {
+			case ubuntu && (info == nil || !info.UbuntuFetched):
+				va.Distro, va.Error = in.Distro, "Ubuntu's security data not loaded yet"
+			case ubuntu:
+				va.Distro, va.Advisories = in.Distro, upstream.UbuntuAdvisoriesFor(info, in.Distro, in.Version)
 			case in.Status == string(catalog.StatusUnpinned):
 				// "redis:7" is some 7.x — matching it as 7.0.0 would invent vulnerabilities.
 				va.Error = "floating/unpinned tag: exact version unknown, advisories not evaluated"
@@ -880,6 +892,11 @@ func (s *Server) componentDetail(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	if info != nil && len(info.Ubuntu) > 0 {
+		cp := *info
+		cp.Ubuntu = nil // matched above per running version; the whole list is long (every CVE, every release)
+		info = &cp
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"component": comp, "inventory": view, "upstream": info, "advisoriesByVersion": advs,

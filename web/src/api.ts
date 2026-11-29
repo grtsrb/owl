@@ -37,8 +37,11 @@ export interface Instance {
   desiredReplicas: number; running?: RunningImage[];
   /** Other versions the pods still run (left from a rollout), oldest first; notRolledOut: no pod runs the template's image. */
   runningVersions?: string[]; notRolledOut?: boolean;
+  /** An apt package on a Docker host (kind "package", namespace "apt"): "ubuntu" = Ubuntu's build, judged by
+   * Ubuntu's security fixes for `distro` ("Ubuntu:24.04:LTS"); "vendor" = the vendor's .deb, scored like the image. */
+  packageBuild?: "ubuntu" | "vendor"; packageSource?: string; distro?: string;
 }
-export type ActionKind = "none" | "patch" | "upgrade" | "replace" | "pin" | "check" | "update" | "plan" | "rollout";
+export type ActionKind = "none" | "patch" | "upgrade" | "replace" | "pin" | "check" | "update" | "plan" | "rollout" | "apt";
 export interface Action { kind: ActionKind; text: string; why: string }
 export interface ScoredInstance extends Instance { score: Score; action: Action }
 
@@ -67,6 +70,8 @@ export interface HostInfo {
   kernelVersion?: string; architecture: string;
   /** Why Owl doesn't score the engine / the OS ("" or absent = it does). */
   engineNote?: string; osNote?: string;
+  /** "dpkg" = the agent reads the host's apt packages (packages = how many watched ones it reported); absent = it doesn't. */
+  packageDB?: string; packages?: number;
 }
 
 /** A source: a Kubernetes cluster or a Docker host (kind, fixed at creation). */
@@ -103,9 +108,9 @@ export interface UpstreamInfo {
   fetchedAt: string; stale?: boolean; errors?: string[];
 }
 export interface ComponentDetail {
-  component: { id: string; name: string; github?: string; eol?: string; notes?: string };
+  component: { id: string; name: string; github?: string; eol?: string; notes?: string; ubuntu?: string; packages?: string[] };
   upstream: UpstreamInfo | null;
-  advisoriesByVersion: { version: string; advisories: Match[]; error?: string }[];
+  advisoriesByVersion: { version: string; advisories: Match[]; error?: string; distro?: string }[];
   /** Scanned images this component runs; trivyConfirmed: advisory ids Trivy found in them too. */
   imageScans: VulnImage[]; trivyConfirmed: string[];
 }
@@ -178,10 +183,13 @@ export interface CatalogComponent {
   id: string; name: string; source?: string; images?: string[]; github?: string; eol?: string;
   versionParts?: number; tagPrefix?: string; releaseTagPrefix?: string; versionPattern?: string; custom?: boolean;
   osv?: { ecosystem: string; name: string }; notes?: string; bundledWith?: Record<string, string>;
+  /** Apt packages on Docker hosts; ubuntu = the Ubuntu source package (Ubuntu builds it). */
+  packages?: string[]; ubuntu?: string;
 }
 /** A component as entered in the New component form (milestone 11). */
 export interface CustomInput {
   id: string; name: string; images: string[]; github: string; eol?: string;
+  packages?: string[]; ubuntu?: string;
   versionParts?: number; tagPrefix?: string; releaseTagPrefix?: string; versionPattern?: string;
 }
 export interface CustomState { id: string; active: boolean; replacedBy?: string; problem?: string }
@@ -190,6 +198,8 @@ export interface CustomImpact { policy: boolean; overrides: string[] }
 export interface PreviewTag { image: string; clusters: string[]; status: string; version?: string; reason?: string }
 export interface Preview {
   upstream?: UpstreamInfo; githubLatest?: string; eolLatest?: string; tags: PreviewTag[]; warnings: string[]; conflict?: string;
+  /** Ubuntu CVE records for the source package (packages aren't previewed from hosts: agents report them once added). */
+  ubuntuRecords?: number;
 }
 export interface Suggestion {
   image: string; name: string; id: string; github: { repo: string; from: "label" | "same-name" }[];

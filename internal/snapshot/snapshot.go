@@ -53,6 +53,10 @@ type Host struct {
 	// Packages: the installed packages the server asked for (IngestReply.WatchPackages) — never the whole
 	// list (DESIGN.md milestone 17).
 	Packages []Package `json:"packages,omitempty"`
+	// PackagesPending: the agent can read the package database but hasn't been told what to report yet (the
+	// first push after it starts). The server keeps the host's last known packages instead of storing none —
+	// otherwise every agent restart would drop them for a minute (report flap, History noise).
+	PackagesPending bool `json:"packagesPending,omitempty"`
 }
 
 // Package is one installed dpkg package: name, source package (OSV keys Ubuntu advisories on it) and

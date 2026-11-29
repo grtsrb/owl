@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -161,5 +162,95 @@ func TestHostPackagesReport(t *testing.T) {
 		in["distro"] != "Ubuntu:24.04:LTS" || in["version"] != "1:9.6p1-3ubuntu13.2" || act["kind"] != "apt" ||
 		!strings.Contains(act["why"].(string), "1:9.6p1-3ubuntu13.3") {
 		t.Errorf("openssh: level=%v instance=%v", ssh["level"], in)
+	}
+}
+
+// History for packages (milestone 17): an apt upgrade, an install and a removal are recorded; an agent
+// restart (its first push doesn't know what to report yet) neither drops the packages nor records
+// anything; a push that didn't read the package database (an older Compose file) records nothing either.
+func TestHostPackagesHistory(t *testing.T) {
+	ctx := context.Background()
+	srv, db, _ := setup(t)
+	h, _ := db.CreateSource(ctx, store.NewSource{Name: "hz-vpn", Kind: store.KindHost, Stage: store.StageLive, Tenant: "DevOps"})
+	token, hash, prefix := auth.NewToken()
+	_ = db.AddToken(ctx, h.ID, hash, prefix)
+	ssh := snapshot.Package{Name: "openssh-server", Source: "openssh", Version: "1:9.6p1-3ubuntu13.3"}
+	swan := snapshot.Package{Name: "strongswan-swanctl", Source: "strongswan", Version: "5.9.13-2ubuntu4.24.04.4"}
+	pushPkgs := func(db string, pending bool, pkgs ...snapshot.Package) {
+		t.Helper()
+		s := hostSnap("engine-a", nil)
+		s.Host.PackageDB, s.Host.PackagesPending, s.Host.Packages = db, pending, pkgs
+		if code, out := pushReply(t, srv.URL, token, s); code != http.StatusAccepted {
+			t.Fatalf("push: %d %v", code, out)
+		}
+	}
+	stored := func() []snapshot.Package {
+		c, _ := db.GetCluster(ctx, "hz-vpn")
+		return c.Host.Packages
+	}
+	pkgChanges := func() []string {
+		cs, _ := db.ListChanges(ctx, "hz-vpn", 100)
+		var out []string
+		for _, c := range cs {
+			if c.Kind == "package" {
+				out = append(out, string(c.Type)+" "+c.Namespace+"/"+c.Workload+" "+c.OldValue+">"+c.NewValue)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	pushPkgs("dpkg", false, ssh) // first report
+	pushPkgs("dpkg", true)       // agent restarted: pending
+	if got := stored(); len(got) != 1 || got[0] != ssh {
+		t.Errorf("a pending push must keep the packages: %+v", got)
+	}
+	if c := pkgChanges(); len(c) != 0 {
+		t.Errorf("restart recorded %v", c)
+	}
+	up := ssh
+	up.Version = "1:9.6p1-3ubuntu13.16"
+	pushPkgs("dpkg", false, up, swan) // apt upgrade + strongSwan installed
+	pushPkgs("dpkg", false, up)       // strongSwan removed
+	pushPkgs("", false)               // the mount is gone (an older Compose file): packages unknown, nothing recorded
+	if got := stored(); len(got) != 0 {
+		t.Errorf("without the package database the host shows no packages: %+v", got)
+	}
+	pushPkgs("dpkg", false, up, swan) // back: compared with an unknown state — nothing recorded
+	want := []string{
+		"added apt/strongswan-swanctl >5.9.13-2ubuntu4.24.04.4",
+		"package_changed apt/openssh-server 1:9.6p1-3ubuntu13.3>1:9.6p1-3ubuntu13.16",
+		"removed apt/strongswan-swanctl 5.9.13-2ubuntu4.24.04.4>",
+	}
+	if got := pkgChanges(); !reflect.DeepEqual(got, want) {
+		t.Errorf("history:\n got %v\nwant %v", got, want)
+	}
+}
+
+// A custom component can watch apt packages (milestone 17): the next push's reply asks host agents for
+// them; a package a built-in component owns is refused, like an image.
+func TestCustomComponentPackages(t *testing.T) {
+	ctx := context.Background()
+	srv, db, _ := setup(t)
+	h, _ := db.CreateSource(ctx, store.NewSource{Name: "hz-edge", Kind: store.KindHost, Stage: store.StageLive, Tenant: "DevOps"})
+	token, hash, prefix := auth.NewToken()
+	_ = db.AddToken(ctx, h.ID, hash, prefix)
+
+	if code, out := call(t, "POST", srv.URL+"/api/v1/catalog/custom",
+		`{"component":{"id":"my-ssh","name":"My SSH","packages":["openssh-server"],"ubuntu":"openssh"}}`, true); code != http.StatusConflict ||
+		!strings.Contains(fmt.Sprint(out), "openssh-server already belongs to the built-in component") {
+		t.Errorf("built-in's package: %d %v", code, out)
+	}
+	if code, out := call(t, "POST", srv.URL+"/api/v1/catalog/custom",
+		`{"component":{"id":"nginx-apt","name":"nginx (apt)","packages":["nginx","nginx-common"],"ubuntu":"nginx"}}`, true); code != http.StatusCreated {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	_, out := pushReply(t, srv.URL, token, hostSnap("engine-a", nil))
+	var names []string
+	for _, n := range out["watchPackages"].([]any) {
+		names = append(names, n.(string))
+	}
+	if !slices.Contains(names, "nginx") || !slices.Contains(names, "nginx-common") {
+		t.Errorf("the custom component's packages aren't watched: %v", names)
 	}
 }
