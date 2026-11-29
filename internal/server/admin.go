@@ -222,10 +222,16 @@ func (s *Server) rotateToken(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteCluster(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	c, err := s.Store.GetCluster(r.Context(), name)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
 	if err := s.Store.DeleteCluster(r.Context(), name); err != nil {
 		s.storeError(w, err)
 		return
 	}
+	s.pushes.forget(c.ID) // SQLite reuses the highest id: a new source must not inherit this one's push slot
 	s.audit(r, "cluster deleted", "cluster", name)
 	s.kickNotify()
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})

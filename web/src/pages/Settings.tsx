@@ -637,7 +637,7 @@ function BackupsTabInner() {
   const { reload: reloadData } = useAppData();
   const w = useWrite();
   const [confirm, setConfirm] = useState<{ what: string; run: () => Promise<{ safetyBackup: string }> } | null>(null);
-  const [token, setToken] = useState<{ cluster: string; token: string } | null>(null);
+  const [token, setToken] = useState<{ cluster: string; kind: SourceKind; token: string } | null>(null);
   const settings = useApi(api.settings);
 
   if (ops.error) return <ErrorBox error={ops.error} retry={ops.reload} />;
@@ -648,7 +648,7 @@ function BackupsTabInner() {
 
   async function importFile(f: File) {
     const r = await w.run(async () => api.importCluster(await f.text()));
-    if (r) { setToken({ cluster: r.cluster.name, token: r.token }); reloadData(); }
+    if (r) { setToken({ cluster: r.cluster.name, kind: r.cluster.kind ?? "cluster", token: r.token }); reloadData(); }
   }
 
   return (
@@ -709,7 +709,9 @@ function BackupsTabInner() {
         setConfirm(null);
         if (r) { w.setMsg({ ok: true, text: `Restored from ${confirm.what}. Safety backup of the previous state: ${r.safetyBackup}.` }); refresh(); reloadData(); }
       }} />}
-      {token && <TokenDialog cluster={token.cluster} token={token.token} rotated={false} serverURL={settings.data?.serverURL ?? ""} onClose={() => { setToken(null); reloadData(); }} />}
+      {token && (token.kind === "host"
+        ? <HostTokenDialog cluster={token.cluster} token={token.token} rotated={false} serverURL={settings.data?.serverURL ?? ""} onClose={() => { setToken(null); reloadData(); }} />
+        : <TokenDialog cluster={token.cluster} token={token.token} rotated={false} serverURL={settings.data?.serverURL ?? ""} onClose={() => { setToken(null); reloadData(); }} />)}
     </>
   );
 }

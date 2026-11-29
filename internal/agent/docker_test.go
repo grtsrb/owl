@@ -126,8 +126,8 @@ func TestDockerCollect(t *testing.T) {
 		t.Errorf("running[1] (unhealthy, image shown by ID): %+v", r)
 	}
 	app := got["container//app"]
-	if app.DesiredReplicas != 1 || len(app.Running) != 1 || app.Running[0].ImageID != "" {
-		t.Errorf("app (built on the host, classic store: no digest): %+v", app)
+	if app.DesiredReplicas != 1 || len(app.Running) != 1 || app.Running[0].ImageID != localApp {
+		t.Errorf("app (built on the host, classic store: the local image ID, listed as not in a registry): %+v", app)
 	}
 	stopped := got["container//stopped"]
 	if stopped.DesiredReplicas != 0 || len(stopped.Running) != 0 || stopped.Containers[0].Image != "redis:7.2.4-alpine" {
@@ -194,6 +194,9 @@ func TestDockerProxyRefusal(t *testing.T) {
 // The event stream signals on each event, live is reported, and after the stream breaks the agent
 // reconnects (with since=) and signals once — a planned refresh doesn't.
 func TestDockerWatch(t *testing.T) {
+	old := streamStable
+	streamStable = 0 // the test's first stream lives only milliseconds
+	t.Cleanup(func() { streamStable = old })
 	var conns atomic.Int32
 	release := make(chan struct{})
 	srv, _ := fakeDocker(t, func(w http.ResponseWriter, r *http.Request) {
@@ -253,6 +256,50 @@ func TestDockerWatchRefreshQuiet(t *testing.T) {
 	}
 	if conns.Load() < 2 {
 		t.Errorf("stream not refreshed: %d connections", conns.Load())
+	}
+}
+
+// A stream that closes right after connecting (a proxy in a restart loop) backs off and doesn't signal on
+// every reconnect — otherwise the host would push every minute while looking "live".
+func TestDockerWatchFlapping(t *testing.T) {
+	var conns atomic.Int32
+	srv, _ := fakeDocker(t, func(w http.ResponseWriter, r *http.Request) {
+		conns.Add(1)
+		w.WriteHeader(http.StatusOK) // and close at once
+	})
+	d := &DockerCollector{BaseURL: srv.URL, HTTP: NewHTTPClient()}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch := d.Watch(ctx, func(string, ...any) {})
+	signals := 0
+	deadline := time.After(4 * time.Second)
+loop:
+	for {
+		select {
+		case <-ch:
+			signals++
+		case <-deadline:
+			break loop
+		}
+	}
+	t.Logf("connections=%d signals=%d", conns.Load(), signals)
+	// 1 s, 2 s backoff: at most 3 connections in 4 s; at most one signal (the first break after the first connect).
+	if n := conns.Load(); n > 3 {
+		t.Errorf("%d connections in 4s: no backoff", n)
+	}
+	if signals > 1 {
+		t.Errorf("%d signals from a flapping stream", signals)
+	}
+}
+
+// The Docker API client never goes through an HTTP proxy from the environment (HTTP_PROXY in a host's .env
+// is for the push to Owl; the corporate proxy can't reach socket-proxy:2375).
+func TestDockerClientNoProxy(t *testing.T) {
+	for _, c := range []*http.Client{NewDockerHTTPClient(), streamClient} {
+		tr, ok := c.Transport.(*http.Transport)
+		if !ok || tr.Proxy != nil {
+			t.Errorf("transport uses a proxy: %#v", c.Transport)
+		}
 	}
 }
 

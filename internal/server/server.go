@@ -421,6 +421,14 @@ func (g *pushGate) reserve(id int64, gap time.Duration, now time.Time) (release 
 	}, 0
 }
 
+// forget drops a deleted source's slot and refusals.
+func (g *pushGate) forget(id int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.last, id)
+	delete(g.refused, id)
+}
+
 // recentRefusals: the source's refused pushes if the last one was within the hour (nil = none).
 func (g *pushGate) recentRefusals(id int64, now time.Time) *refusedPushes {
 	g.mu.Lock()

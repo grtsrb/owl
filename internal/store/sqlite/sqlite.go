@@ -1046,7 +1046,6 @@ func (d *DB) SetSetting(ctx context.Context, key, value string) error {
 	return err
 }
 
-// nodeArch is the nodes' most common CPU architecture (amd64, arm64): the platform an image is scanned for.
 // shortID shortens a Docker engine ID for history entries (enough to tell two apart).
 func shortID(id string) string {
 	if len(id) > 8 {
@@ -1055,6 +1054,7 @@ func shortID(id string) string {
 	return id
 }
 
+// nodeArch is the nodes' most common CPU architecture (amd64, arm64): the platform an image is scanned for.
 func nodeArch(snap *snapshot.Snapshot) string {
 	if snap.Host != nil {
 		return snap.Host.GoArch()

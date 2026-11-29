@@ -228,6 +228,17 @@ func runSourceCmd(a *App, ctx context.Context, args []string, kind string) error
 		}
 		return a.printSourceToken(ctx, c, t.Cluster.kind(), *out, *envFile, t)
 	case "delete":
+		var all []clusterJSON
+		if err := c.do(ctx, http.MethodGet, "/api/v1/clusters", nil, &all); err != nil {
+			return err
+		}
+		i := slices.IndexFunc(all, func(x clusterJSON) bool { return x.Name == name })
+		if i < 0 {
+			return fmt.Errorf("%s: not found", name)
+		}
+		if got := all[i].kind(); got != kind {
+			return fmt.Errorf("%s is a %s, not a %s — use `owl %s delete %s`", name, got, kind, got, name)
+		}
 		if !*yes {
 			ok, err := a.confirm(fmt.Sprintf("Delete %s %s with its inventory, history and agent tokens?", kind, name))
 			if err != nil {

@@ -191,6 +191,13 @@ func TestPushGateRelease(t *testing.T) {
 	if rp := g.recentRefusals(1, t0.Add(2*time.Hour)); rp != nil {
 		t.Errorf("refusals older than an hour are still shown: %+v", rp)
 	}
+	// A deleted source's id may be reused by SQLite: the next source starts clean.
+	_, _ = g.reserve(3, time.Minute, t0)
+	_, _ = g.reserve(3, time.Minute, t0.Add(time.Second)) // refused
+	g.forget(3)
+	if _, wait := g.reserve(3, time.Minute, t0.Add(2*time.Second)); wait != 0 || g.recentRefusals(3, t0.Add(2*time.Second)) != nil {
+		t.Errorf("forgotten source still limited: wait %s", wait)
+	}
 }
 
 func getJSON(t *testing.T, url string, v any) {
@@ -236,6 +243,7 @@ func TestHostLocalImageOnDockerHub(t *testing.T) {
 	for _, w := range []struct{ name, image, id string }{
 		{"web", "sentry-self-hosted-local", "sentry-self-hosted-local@" + digestOf("e")},
 		{"tool", "acme/private:1", "acme/private@" + digestOf("f")},
+		{"classic", "local-app:1.0", digestOf("1")}, // classic image store: only the local image ID
 	} {
 		sn.Workloads = append(sn.Workloads, snapshot.Workload{Kind: snapshot.KindCompose, Namespace: "sentry", Name: w.name, DesiredReplicas: 1,
 			Containers: []snapshot.Container{{Name: w.name, Image: w.image}},
@@ -262,8 +270,38 @@ func TestHostLocalImageOnDockerHub(t *testing.T) {
 	if local == nil || !strings.Contains(fmt.Sprint(local["error"]), "built on the host") || local["needsLogin"] != true {
 		t.Errorf("host-local image: %v", local)
 	}
+	if classic := by[digestOf("1")]; classic == nil || classic["state"] != "not scannable" || !strings.Contains(fmt.Sprint(classic["error"]), "built or loaded on the host") {
+		t.Errorf("classic-store local image: %v", classic)
+	}
 	shared := by[digestOf("f")]
 	if shared == nil || strings.Contains(fmt.Sprint(shared["error"]), "built on the host") || !strings.Contains(fmt.Sprint(shared["error"]), "auth failed") {
 		t.Errorf("image a cluster runs too: %v", shared)
+	}
+}
+
+// Export → delete → import keeps a host a host (the import shows the host's install dialog).
+func TestHostExportImport(t *testing.T) {
+	srv, db, _ := setup(t)
+	_, out := call(t, "POST", srv.URL+"/api/v1/clusters", `{"name":"aws-sftp","kind":"host","stage":"live","tenant":"DevOps"}`, true)
+	if code := push(t, srv.URL, out["token"].(string), hostSnap("e1", map[string]string{"rclone": "rclone/rclone:1.68.2"})); code != http.StatusAccepted {
+		t.Fatalf("push: %d", code)
+	}
+	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/clusters/aws-sftp/export", nil)
+	withSession(req, testAdminToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	export, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if code, _ := call(t, "DELETE", srv.URL+"/api/v1/clusters/aws-sftp", "", true); code != http.StatusOK {
+		t.Fatalf("delete: %d", code)
+	}
+	code, out := call(t, "POST", srv.URL+"/api/v1/clusters/import", string(export), true)
+	if code != http.StatusCreated || out["cluster"].(map[string]any)["kind"] != "host" {
+		t.Fatalf("import: %d %v", code, out)
+	}
+	if c, _ := db.GetCluster(context.Background(), "aws-sftp"); c.Kind != store.KindHost {
+		t.Errorf("kind after import: %q", c.Kind)
 	}
 }

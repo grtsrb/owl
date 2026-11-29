@@ -75,7 +75,10 @@ func (c *Catalog) HostVersions(engineVersion, enginePlatform, operatingSystem, o
 		}
 	default:
 		id := hostIdentification(osComp, osVersion, operatingSystem)
-		id.NoPatch = true // VERSION_ID never has the point release: apt/dnf patch within the line
+		// VERSION_ID has no point release on Ubuntu (24.04), Debian (12), RHEL-likes (9.4 — the minor is a
+		// support channel, not a patch) and Amazon Linux (2023): apt/dnf patch within the line. Alpine's does
+		// (3.24.4, raised by apk upgrade), so the patch rule applies there.
+		id.NoPatch = osComp.ID != "alpine-linux"
 		hp.Versions = append(hp.Versions, id)
 	}
 	return hp

@@ -98,6 +98,20 @@ type dockerImage struct {
 	RepoDigests []string `json:"RepoDigests"`
 }
 
+// NewDockerHTTPClient is for the socket proxy: never through an HTTP proxy from the environment (a host's
+// .env may set HTTP_PROXY for the push to Owl; the proxy can't reach the internal socket-proxy name).
+func NewDockerHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			Proxy:                 nil,
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			ResponseHeaderTimeout: 20 * time.Second,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 func (d *DockerCollector) get(ctx context.Context, path string, v any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.BaseURL+path, nil)
 	if err != nil {
@@ -300,6 +314,11 @@ func imageRef(c dockerContainer, digests map[string][]string) string {
 func digestRef(c dockerContainer, digests map[string][]string) string {
 	ds := digests[c.ImageID]
 	if len(ds) == 0 {
+		// No registry digest (built or loaded on the host, classic image store): the local image ID, like a
+		// kubelet's for an image built on the node — the server lists it as not scannable, not in a registry.
+		if strings.HasPrefix(c.ImageID, "sha256:") {
+			return c.ImageID
+		}
 		return ""
 	}
 	want := repoOf(c.Image)
@@ -336,15 +355,22 @@ func (d *DockerCollector) Watch(ctx context.Context, log func(msg string, args .
 	go func() {
 		backoff := time.Second
 		var since time.Time
-		interrupted := false
+		interrupted, flapping := false, false
 		for ctx.Err() == nil {
-			connected, err := d.stream(ctx, since, interrupted, signal)
+			start := time.Now()
+			connected, err := d.stream(ctx, since, interrupted && !flapping, signal)
 			d.live.Store(false)
 			if ctx.Err() != nil {
 				return
 			}
-			if connected {
-				backoff = time.Second
+			// Only a stream that stayed up a while counts as recovered: one that closes right after connecting
+			// (a proxy in a restart loop, an idle timeout) keeps backing off, and its reconnects don't signal —
+			// otherwise every reconnect would be a push. The heartbeat still reports meanwhile.
+			switch {
+			case connected && time.Since(start) >= streamStable:
+				backoff, flapping = time.Second, false
+			case connected:
+				flapping = true
 			}
 			// A planned refresh (err == nil) reconnects quietly; after an interruption the first connect
 			// signals, since something may have changed while nobody was listening.
@@ -363,6 +389,9 @@ func (d *DockerCollector) Watch(ctx context.Context, log func(msg string, args .
 	}()
 	return ch
 }
+
+// streamStable: how long a stream must stay connected before a break counts as a fresh interruption.
+var streamStable = 30 * time.Second
 
 // streamRefresh: the stream is reopened this often, so a connection that silently died (a proxy restart
 // without a reset) is noticed; events in between are replayed with `since`.
@@ -432,6 +461,7 @@ func (d *DockerCollector) stream(ctx context.Context, since time.Time, signalOnC
 // streamClient has no overall timeout (the stream is long-lived) but bounds connecting and the headers.
 var streamClient = &http.Client{
 	Transport: &http.Transport{
+		Proxy:                 nil, // never an HTTP proxy from the environment (see NewDockerHTTPClient)
 		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		ResponseHeaderTimeout: 15 * time.Second,
 		DisableCompression:    true,

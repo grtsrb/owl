@@ -28,6 +28,7 @@ func TestHostVersions(t *testing.T) {
 		{"orbstack (reports an upstream build)", "29.8.2", UpstreamEngine, "OrbStack", "", want{"", "comes with OrbStack", "development machine"}},
 		{"docker desktop", "29.1.0", "Docker Desktop 4.50.0 (209931)", "Docker Desktop", "", want{"", "comes with Docker Desktop", "development machine"}},
 		{"dind", "29.10.1", UpstreamEngine, "Alpine Linux v3.24 (containerized)", "3.24.4", want{"docker-engine=29.10.1", "", "the container's OS"}},
+		{"alpine", "29.10.1", UpstreamEngine, "Alpine Linux v3.24", "3.24.1", want{"docker-engine=29.10.1,alpine-linux=3.24.1", "", ""}},
 		{"unknown os", "29.10.1", UpstreamEngine, "Fedora Linux 41 (Server Edition)", "41", want{"docker-engine=29.10.1", "", "doesn't track this OS"}},
 	}
 	for _, tc := range cases {
@@ -38,7 +39,7 @@ func TestHostVersions(t *testing.T) {
 				t.Errorf("%s: %s not identified: %+v", tc.name, id.Component.ID, id)
 				continue
 			}
-			if id.NoPatch != (id.Component.ID != "docker-engine") {
+			if id.NoPatch != (id.Component.ID != "docker-engine" && id.Component.ID != "alpine-linux") {
 				t.Errorf("%s: %s NoPatch = %v (only OS versions lack a patch level)", tc.name, id.Component.ID, id.NoPatch)
 			}
 			v := id.Version

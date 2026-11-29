@@ -262,6 +262,13 @@ func TestHostWrites(t *testing.T) {
 	if code, out, _ := e.run("", write, "clusters"); code != 0 || !strings.Contains(out, "KIND") || !strings.Contains(out, "aws-gitlab") || !strings.Contains(out, "host") {
 		t.Fatalf("clusters: %d %s", code, out)
 	}
+	// delete checks the kind: `owl cluster delete` never removes a host (and vice versa).
+	if code, _, errs := e.run("", write, "cluster", "delete", "aws-gitlab", "--yes"); code != 1 || !strings.Contains(errs, "is a host") {
+		t.Fatalf("cluster delete of a host: %d %s", code, errs)
+	}
+	if code, _, errs := e.run("", write, "host", "delete", "aws-gitlab", "--yes"); code != 0 {
+		t.Fatalf("host delete: %d %s", code, errs)
+	}
 	if code, _, errs := e.run("", write, "cluster", "add", "x", "--stage", "live", "--tenant", "IT", "--env-file", envFile+"2"); code != 1 || !strings.Contains(errs, "Docker hosts") {
 		t.Fatalf("--env-file for a cluster: %d %s", code, errs)
 	}

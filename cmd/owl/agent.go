@@ -40,7 +40,7 @@ func runAgent(args []string) error {
 		if err != nil {
 			return err
 		}
-		col = &agent.DockerCollector{BaseURL: base, Version: version, HTTP: agent.NewHTTPClient()}
+		col = &agent.DockerCollector{BaseURL: base, Version: version, HTTP: agent.NewDockerHTTPClient()}
 	} else {
 		cfg, err := kubeConfig(*kubeconfig, *kubeContext)
 		if err != nil {

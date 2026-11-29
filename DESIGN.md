@@ -833,6 +833,10 @@ image (or the one that does is rejected).
   auth failure for a host image with no Docker Hub login → "not found on Docker Hub — built on the host, or a
   private repository (add a login)" rather than a plain auth failure. Self-hosted Sentry builds a few
   `*-self-hosted-local` images, but most of its stack is pulled and shares the release version, so it stays covered.
+  Known limitation (pre-existing, more likely with hosts — review 2026-11-29): a multi-arch index digest is
+  scanned once, for the platform of the first source that runs it; an arm64 host and an amd64 cluster running
+  the same index share that one result. Results are keyed by digest; keying by digest + platform is a scan
+  storage change, left until it matters (most findings are the same on both platforms).
 - **Catalog**: new built-ins `gitlab` (gitlab-ce/ee, tags `19.4.11-ce.0`; endoflife.date `gitlab`; no advisory
   source — GitLab's advisories live on gitlab.com), `sentry` (sentry, relay, snuba, symbolicator — one CalVer
   version, released together by getsentry/self-hosted; images on ghcr.io since 2025, Docker Hub kept for older
