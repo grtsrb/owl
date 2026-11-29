@@ -11,6 +11,8 @@ What each milestone shipped. Newest first.
   `kube-system` namespace only. With an older `agent.yaml` the agent keeps working and polls.
 - **One token, one cluster**: a second cluster pushing with a cluster's token is refused (`409`) and shown
   (**second cluster**); after an hour of silence the new one takes over (History: "new cluster").
+- Clusters and hosts each have an icon everywhere (including Changes), and the cluster picker has
+  **Clusters** / **Hosts** shortcuts and says "3 clusters · 5 hosts".
 - Pods that are terminating no longer count as running (a finished rollout no longer shows "in progress"
   until the next push).
 

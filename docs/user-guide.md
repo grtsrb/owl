@@ -35,11 +35,12 @@ something are disabled and admin-only sections (users, backups, logs, audit log,
 say so.
 
 **Cluster picker** (Overview and Changes only): the clusters button at the top right shows what's
-selected and opens a list. Shortcuts at the top select **All** or one whole stage (and one **tenant**,
-when there's more than one); below, the clusters grouped by stage — tick single clusters, or click a
+selected and opens a list ("3 clusters · 5 hosts"). Shortcuts at the top select **All** or one whole stage,
+only **Clusters** or only **Hosts** (when you have both), and one **tenant** (when there's more than one); below, the clusters grouped by stage — tick single clusters, or click a
 stage name for only that stage. A filter box appears once you have many clusters. The button is
 highlighted when the selection is a custom one. The selection is kept in the URL (`?clusters=…`), so you can bookmark or share
-a view. Other pages always show every cluster.
+a view. Other pages always show every cluster. Everywhere, a wheel icon marks a Kubernetes cluster and a
+screen icon a Docker host.
 
 **Tables** show 10 rows per page by default (10 / 25 / 50 / All — remembered per browser). Filters,
 search and the page number are in the URL, so Back and bookmarks restore the view. Changing a filter
