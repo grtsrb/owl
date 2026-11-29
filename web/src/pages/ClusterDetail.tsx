@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useIsAdmin, api, LEVELS, writeErrorText, type CatalogOverride, type Inventory, type Report } from "../api";
+import { useIsAdmin, api, LEVELS, writeErrorText, type CatalogOverride, type Cluster, type Inventory, type Report } from "../api";
 import { useAppData } from "../App";
 import { paginate, usePageSize, useQueryState } from "../model";
 import { FLAG, unrecognizedIn, workloadCount, workloadsFor, type WorkloadRow } from "../clusterview";
 import LevelHelp from "../components/LevelHelp";
 import { ago, Card, Empty, ErrorBox, LevelBadge, LevelBar, levelLabel, Loading, Msg, Pager, useApi } from "../ui";
-import { clusterCounts, k8sStatus } from "./Overview";
+import { clusterCounts, hostOSStatus, k8sStatus } from "./Overview";
+import { SourceIcon } from "../icons";
 import { useVulnsByPlace, VulnCell } from "./Vulns";
 
 type Tab = "all" | "third" | "inhouse" | "unrecognized";
@@ -26,7 +27,8 @@ export default function ClusterDetail() {
   if (error || report.error || inv.error) return <ErrorBox error={error ?? report.error ?? inv.error} retry={() => { report.reload(); inv.reload(); }} />;
   if (!clusters || !report.data || !inv.data) return <Loading />;
   const cl = clusters.find((c) => c.name === name);
-  if (!cl) return <Empty>Cluster “{name}” not found. <Link to="/clusters">All clusters</Link></Empty>;
+  if (!cl) return <Empty>“{name}” not found. <Link to="/clusters">All clusters and hosts</Link></Empty>;
+  const host = cl.kind === "host";
 
   const reload = () => { report.reload(); inv.reload(); };
   const rows = workloadsFor(cl.name, report.data, inv.data);
@@ -34,25 +36,38 @@ export default function ClusterDetail() {
   const pg = paginate(shown, Number(qs.get("page")), pageSize);
   const counts = clusterCounts(report.data.components, cl.name);
   const total = counts.reduce((a, c) => a + c.n, 0);
-  const k8s = k8sStatus(report.data.components, cl.name);
+  const k8s = k8sStatus(report.data.components, cl.name, cl.kind);
+  const os = host ? hostOSStatus(report.data.components, cl.name) : null;
+  const pushes = cl.events ? "the agent pushes right after changes (and every ~15 min)" : "agents report every ~15 min";
 
   return (
     <>
-      <p className="crumbs"><Link to="/clusters">Clusters</Link> / {cl.name}</p>
+      <p className="crumbs"><Link to="/clusters">Clusters &amp; hosts</Link> / {cl.name}</p>
       <div className="page-head">
         <div className="stack" style={{ gap: 4 }}>
-          <div className="with-badge"><h1>{cl.name}</h1><span className="tag tone-info">{cl.stage}</span><span className="tag">Tenant {cl.tenant}</span></div>
-          <p className="muted">{cl.lastSeenAt ? `Agent ${cl.agentVersion || "?"} · last report ${ago(cl.lastSeenAt)} · agents report every ~15 min` : "Waiting for the first report from its agent."}</p>
+          <div className="with-badge"><h1><SourceIcon kind={cl.kind} />{cl.name}</h1>{host && <span className="tag">Docker host</span>}<span className="tag tone-info">{cl.stage}</span><span className="tag">Tenant {cl.tenant}</span></div>
+          <p className="muted">{cl.lastSeenAt ? `Agent ${cl.agentVersion || "?"} · last report ${ago(cl.lastSeenAt)} · ${pushes}` : "Waiting for the first report from its agent."}</p>
         </div>
-        <Link to="/settings/clusters" className="btn">Manage cluster</Link>
+        <Link to="/settings/clusters" className="btn">{host ? "Manage host" : "Manage cluster"}</Link>
       </div>
+      <SourceWarnings cl={cl} />
 
       <Card>
-        <div className="kv-grid">
-          <div><span>Kubernetes</span><span className="mono big">{cl.kubernetesVersion || "—"}</span></div>
-          <div><span>Kubernetes status</span>{k8s ? <span className={`badge lvl-${k8s.level}`}>{k8s.text}</span> : "—"}</div>
-          <div><span>Workloads</span><span className="big">{workloadCount(rows)}</span></div>
-        </div>
+        {host ? (
+          <div className="kv-grid">
+            <div><span>Docker Engine</span><span className="mono big">{cl.host?.engineVersion || "—"}</span></div>
+            <div><span>Engine status</span>{k8s ? <span className={`badge lvl-${k8s.level}`}>{k8s.text}</span> : <span className="subtle">{cl.host?.engineNote || "—"}</span>}</div>
+            <div><span>OS</span><span className="mono">{cl.host?.operatingSystem || "—"}</span></div>
+            <div><span>OS status</span>{os ? <span className={`badge lvl-${os.level}`}>{os.text}</span> : <span className="subtle">{cl.host?.osNote || "—"}</span>}</div>
+            <div><span>Workloads</span><span className="big">{workloadCount(rows)}</span></div>
+          </div>
+        ) : (
+          <div className="kv-grid">
+            <div><span>Kubernetes</span><span className="mono big">{cl.kubernetesVersion || "—"}</span></div>
+            <div><span>Kubernetes status</span>{k8s ? <span className={`badge lvl-${k8s.level}`}>{k8s.text}</span> : "—"}</div>
+            <div><span>Workloads</span><span className="big">{workloadCount(rows)}</span></div>
+          </div>
+        )}
         <div className="stack" style={{ gap: 10, paddingTop: 14, borderTop: "1px solid var(--border-2)" }}>
           <div className="row" style={{ justifyContent: "space-between" }}>
             <span className="subtle" style={{ margin: 0 }}>Components by level</span>
@@ -80,7 +95,7 @@ export default function ClusterDetail() {
           ))}
         </div>
       }>
-        {shown.length === 0 ? <Empty>Nothing in this view.</Empty> : <WorkloadTable rows={pg.items} cluster={cl.name} />}
+        {shown.length === 0 ? <Empty>Nothing in this view.</Empty> : <WorkloadTable rows={pg.items} cluster={cl.name} host={host} />}
         <FlagLegend rows={rows} />
         <LevelHelp />
         <Pager page={pg.page} pages={pg.pages} start={pg.start} shown={pg.items.length} total={pg.total} size={pageSize}
@@ -105,16 +120,37 @@ function FlagLegend({ rows }: { rows: WorkloadRow[] }) {
   );
 }
 
-function WorkloadTable({ rows, cluster }: { rows: WorkloadRow[]; cluster: string }) {
+/** Problems with a source's agent: a second Docker engine with the same token, pushes refused for coming too often. */
+export function SourceWarnings({ cl }: { cl: Cluster }) {
+  return (
+    <>
+      {cl.otherEngineAt && (
+        <div className="callout warn">
+          Another Docker engine pushed with this host's token {ago(cl.otherEngineAt)} and was refused — the token was
+          copied to a second machine. Give that machine its own host in Owl; if Docker on this host was reinstalled,
+          rotate the token (Settings → Clusters &amp; hosts).
+        </div>
+      )}
+      {cl.refusedPushes && (
+        <div className="callout warn">
+          {cl.refusedPushes.count} {cl.refusedPushes.count === 1 ? "push was" : "pushes were"} refused in the last hour for coming
+          too often (last {ago(cl.refusedPushes.last)}) — the agent is pushing in a loop; check its logs.
+        </div>
+      )}
+    </>
+  );
+}
+
+function WorkloadTable({ rows, cluster, host }: { rows: WorkloadRow[]; cluster: string; host: boolean }) {
   const vulnsAt = useVulnsByPlace();
   return (
     <div className="table-wrap">
       <table>
-        <thead><tr><th>Namespace / workload</th><th>Kind</th><th>Image</th><th>Component</th><th>Version</th><th>Level and why</th>{vulnsAt && <th title="Trivy: fixable Critical/High in the image (not a priority level)">Vulns</th>}</tr></thead>
+        <thead><tr><th>{host ? "Compose project / service" : "Namespace / workload"}</th><th>Kind</th><th>Image</th><th>Component</th><th>Version</th><th>Level and why</th>{vulnsAt && <th title="Trivy: fixable Critical/High in the image (not a priority level)">Vulns</th>}</tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.key}>
-              <td><span className="muted">{r.namespace} /</span> <b>{r.workload}</b>{r.container && r.container !== r.workload && <div className="subtle">container {r.container}</div>}</td>
+              <td>{r.namespace && <span className="muted">{r.namespace} /</span>} <b>{r.workload}</b>{r.container && r.container !== r.workload && <div className="subtle">container {r.container}</div>}</td>
               <td className="small">{r.kind}</td>
               <td className="mono" style={{ wordBreak: "break-all" }}>{r.image}</td>
               <td>{r.componentId ? <Link to={`/components/${encodeURIComponent(r.componentId)}`}>{r.componentName}</Link> : <span className="muted">—</span>}</td>
@@ -159,12 +195,12 @@ function UnrecognizedCard({ cluster, inv, report, onChanged }: { cluster: string
     catch (e) { setMsg({ ok: false, text: writeErrorText(e) }); }
     finally { setBusy(false); }
   }
-  const components = (catalog.data?.components ?? []).filter((c) => c.source !== "cluster");
+  const components = (catalog.data?.components ?? []).filter((c) => c.source !== "cluster" && c.source !== "host");
 
   return (
-    <Card title={`Unrecognized images (${open.length})`} actions={<span className="subtle">A choice applies to the image in every cluster. Undo it here or in Settings → Catalog.</span>}>
+    <Card title={`Unrecognized images (${open.length})`} actions={<span className="subtle">A choice applies to the image everywhere it runs. Undo it here or in Settings → Catalog.</span>}>
       {!canWrite && <div className="callout info">Only admins can map, mark or ignore images.</div>}
-      {open.length === 0 && <Empty>Every image in this cluster is recognized.</Empty>}
+      {open.length === 0 && <Empty>Every image here is recognized.</Empty>}
       {open.map((u) => {
         const here = u.instances.filter((i) => i.cluster === cluster);
         const elsewhere = new Set(u.instances.filter((i) => i.cluster !== cluster).map((i) => i.cluster)).size;
@@ -174,7 +210,7 @@ function UnrecognizedCard({ cluster, inv, report, onChanged }: { cluster: string
               <div className="mono" style={{ fontWeight: 500, wordBreak: "break-all" }}>{u.repository}</div>
               <div className="subtle">
                 {here.map((i) => `${i.namespace}/${i.workload} (${i.image.split(":").pop()})`).join(", ")}
-                {elsewhere > 0 && ` · also in ${elsewhere} other ${elsewhere === 1 ? "cluster" : "clusters"}`}
+                {elsewhere > 0 && ` · also in ${elsewhere} other ${elsewhere === 1 ? "place" : "places"}`}
               </div>
             </div>
             {canWrite && (
@@ -198,7 +234,7 @@ function UnrecognizedCard({ cluster, inv, report, onChanged }: { cluster: string
       })}
       {decided.length > 0 && (
         <div className="stack">
-          <span className="subtle" style={{ margin: 0 }}>Decided for images in this cluster</span>
+          <span className="subtle" style={{ margin: 0 }}>Decided for images here</span>
           {decided.map((o) => (
             <div key={o.repository} className="list-row">
               <span className="mono grow" style={{ wordBreak: "break-all" }}>{o.repository}</span>

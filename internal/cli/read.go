@@ -85,11 +85,36 @@ type reportJSON struct {
 
 type clusterJSON struct {
 	Name       string     `json:"name"`
+	Kind       string     `json:"kind"` // cluster | host (milestone 16; "" from an older server = cluster)
 	Stage      string     `json:"stage"`
 	Tenant     string     `json:"tenant"`
 	Kubernetes string     `json:"kubernetesVersion"`
 	Agent      string     `json:"agentVersion"`
 	LastSeenAt *time.Time `json:"lastSeenAt"`
+	Host       *struct {
+		EngineVersion   string `json:"engineVersion"`
+		OperatingSystem string `json:"operatingSystem"`
+	} `json:"host,omitempty"`
+	Events        bool       `json:"events"`
+	OtherEngineAt *time.Time `json:"otherEngineAt,omitempty"`
+}
+
+// version: the Kubernetes version of a cluster, "Docker 29.10.1" for a host.
+func (c clusterJSON) version() string {
+	if c.Kind == "host" {
+		if c.Host == nil {
+			return ""
+		}
+		return "Docker " + c.Host.EngineVersion
+	}
+	return c.Kubernetes
+}
+
+func (c clusterJSON) kind() string {
+	if c.Kind == "host" {
+		return "host"
+	}
+	return "cluster"
 }
 
 func ago(t *time.Time) string {
@@ -171,15 +196,19 @@ func runStatus(a *App, ctx context.Context, args []string) error {
 
 func (a *App) printClusters(cls []clusterJSON) error {
 	tw := a.table()
-	fmt.Fprintln(tw, "CLUSTER\tSTAGE\tTENANT\tKUBERNETES\tAGENT\tLAST REPORT")
+	fmt.Fprintln(tw, "NAME\tKIND\tSTAGE\tTENANT\tVERSION\tAGENT\tLAST REPORT")
 	for _, c := range cls {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", c.Name, c.Stage, c.Tenant, dash(c.Kubernetes), dash(c.Agent), ago(c.LastSeenAt))
+		last := ago(c.LastSeenAt)
+		if c.OtherEngineAt != nil {
+			last += " (a second Docker engine uses this token)"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c.Name, c.kind(), c.Stage, c.Tenant, dash(c.version()), dash(c.Agent), last)
 	}
 	return tw.Flush()
 }
 
 func runClusters(a *App, ctx context.Context, args []string) error {
-	f := a.newFlags("clusters", "clusters [-o json]", true)
+	f := a.newFlags("clusters", "clusters [-o json]   (Kubernetes clusters and Docker hosts)", true)
 	if _, err := f.parse(args); err != nil {
 		return err
 	}

@@ -191,6 +191,7 @@ func runCluster(args []string) error {
 	name := fs.String("name", "", "cluster name, e.g. it-hetzner")
 	stage := fs.String("stage", "", "a configured stage (default: staging | prelive | live)")
 	tenant := fs.String("tenant", "", "tenant using the cluster, e.g. IT or DS")
+	kind := fs.String("kind", "cluster", "add: cluster (Kubernetes) or host (Docker host); fixed afterwards")
 	_ = fs.Parse(args[1:])
 
 	db, err := openExistingDB(*dbPath)
@@ -209,9 +210,12 @@ func runCluster(args []string) error {
 			return errors.New("--tenant: " + store.TenantNameRule)
 		case *stage == "":
 			return errors.New("--stage: one of the configured stages (default staging|prelive|live)")
+		case !store.SourceKind(*kind).Valid():
+			return errors.New("--kind: cluster or host")
 		}
 		token, hash, prefix := auth.NewToken()
-		c, err := db.CreateClusterWithToken(ctx, *name, store.Stage(*stage), *tenant, hash, prefix)
+		c, err := db.CreateSource(ctx, store.NewSource{Name: *name, Kind: store.SourceKind(*kind), Stage: store.Stage(*stage),
+			Tenant: *tenant, TokenHash: hash, TokenPrefix: prefix})
 		if err != nil {
 			return fmt.Errorf("create cluster %q: %w", *name, err)
 		}
@@ -233,13 +237,17 @@ func runCluster(args []string) error {
 			return err
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tSTAGE\tTENANT\tKUBERNETES\tAGENT\tLAST SEEN")
+		fmt.Fprintln(tw, "NAME\tKIND\tSTAGE\tTENANT\tVERSION\tAGENT\tLAST SEEN")
 		for _, c := range cs {
 			seen := "never"
 			if c.LastSeenAt != nil {
 				seen = time.Since(*c.LastSeenAt).Round(time.Second).String() + " ago"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", c.Name, c.Stage, c.Tenant, c.KubernetesVersion, c.AgentVersion, seen)
+			v := c.KubernetesVersion
+			if c.Host != nil {
+				v = "Docker " + c.Host.EngineVersion
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c.Name, c.Kind, c.Stage, c.Tenant, v, c.AgentVersion, seen)
 		}
 		return tw.Flush()
 	case "delete":

@@ -30,10 +30,23 @@ make mattermost-up   # optional: throwaway Mattermost (≈1 GB, amd64 image) wit
 make mattermost-down # remove it, its data and dev/.mattermost.env
 make gitlab-up       # optional: throwaway GitLab CE + registry (~4 GB RAM) with groups, deploy tokens, images; after make stack-up
 make gitlab-down     # remove it, its data, dev/.gitlab and its workloads (the k3d nodes restart once)
+make hosts-up        # dev Docker hosts (dind) with the real host Compose file + this machine's Docker; after stack-up
+make hosts-down
 make ziti-up         # optional, after gitlab-up: Owl reaches the dev GitLab only through OpenZiti (MODE=sidecar|router)
 make ziti-case CASE=no-login-host   # or host-down / ok: break it on purpose and look at Test and scan errors
 make ziti-down       # back to direct access
 ```
+
+`make hosts-up` (`dev/hosts.sh`) starts four `docker:dind` containers that play Docker hosts — `hz-sentry`,
+`aws-sftp`, `aws-gitlab` (live) and `aws-sftp-staging` (staging), tenant DevOps — each running the real
+`deploy/host/compose.yaml` (socket-proxy + agent, the agent image loaded with `docker load`) next to a small
+Compose project: real `rclone`, `nginx` and `redis` images (scannable), busybox stand-ins tagged as GitLab and
+Sentry images (recognized by name; their scans say "not in a registry"), a stopped service and a container
+without Compose. This machine's Docker (OrbStack / Docker Desktop) is added as `dev-mac` — listed, not
+scored — which is also how Owl scans its own server image. The dind hosts report "Alpine (containerized)" as
+their OS, so it isn't scored. Try an upgrade: `docker exec owl-host-aws-sftp sh -c 'cd /srv/workloads && sed
+-i s/1.68.2/1.69.1/ compose.yaml && docker compose up -d'` — it's in History within a minute. Re-running
+rotates the tokens; `make hosts-down` removes the containers (Owl keeps the hosts until you delete them).
 
 `make gitlab-up` (`dev/gitlab.sh`) runs GitLab CE as `owl-gitlab` under two Docker network aliases —
 `gitlab.owl.test` (web + the registry's login endpoint) and `registry.owl.test` — with a certificate from

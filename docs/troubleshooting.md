@@ -90,6 +90,31 @@ kubectl -n owl logs deploy/owl-agent
 | `forbidden: … cannot list …` | The ClusterRole doesn't match the agent — re-apply the current `agent.yaml`. |
 | `server URL (OWL_SERVER_URL) and token (OWL_TOKEN) are required` | The `owl-agent` Secret is missing or incomplete in namespace `owl` (if the Secret is missing entirely, the pod shows `CreateContainerConfigError`). |
 
+### A Docker host stays "waiting for the first report"
+
+On the host, in the agent's directory: `docker compose ps` and `docker compose logs owl-agent socket-proxy`.
+
+| Log | Cause / fix |
+|---|---|
+| `set DOCKER_GID in .env` (from `docker compose up`) | `.env` needs the Docker socket's group: `stat -c %g /var/run/docker.sock`. |
+| proxy: `socket not available` / agent: `GET /version: … refused` or connection errors | The proxy can't open the socket: wrong `DOCKER_GID`, or `DOCKER_SOCKET` (rootless Docker: `/run/user/<uid>/docker.sock`). |
+| `the socket proxy refused it (403)` | The Compose file was edited: download it again (`/api/v1/agent/host-compose`). |
+| `DOCKER_HOST … expected tcp://` | The agent only talks to the proxy; don't point it at a socket. |
+| `Docker … is too old` | Docker Engine before 20.10 (API 1.41) isn't supported. |
+| `server rejected snapshot: 409 … another Docker engine` | The same `.env` is on a second machine: add that machine as its own host. If Docker on this host was reinstalled, rotate the token (or wait an hour). |
+| `server rejected snapshot: 400 … belongs to a Kubernetes cluster` | A cluster's token in a host's `.env` (or the other way round): add a host and use its token. |
+
+### A host says "polling only"
+
+Its agent couldn't open Docker's event stream, so it reports only every 15 minutes. The agent log says why
+(`event stream interrupted …`); usually the proxy's allowlist lacks `/events` (an old or edited Compose file).
+
+### "pushing too often" / `429 … pushing too often`
+
+The server accepts one push per cluster or host every 30 seconds. An agent that keeps hitting the limit is
+looping (e.g. a container restarting every few seconds is fine — the agent pushes at most once a minute — but
+a modified agent or a copied token isn't). Check the agent's log.
+
 ### A cluster's last report is old
 
 The agent is down, can't reach the server, or its token was revoked — check its logs as above. On a
@@ -190,6 +215,14 @@ them (so a leaked agent token can't point the server at its own network). If it'
 under Settings → Registries → **In-house registries** (or `OWL_INTERNAL_REGISTRIES`, then restart), or give
 it a registry login. Local, link-local and metadata addresses can't be added in the UI — they're never a
 registry.
+
+### "not found on Docker Hub — built on the host, or a private repository"
+
+An image only Docker hosts run, with a Docker Hub-style name (`sentry-self-hosted-local`), that Docker Hub
+refused to an anonymous pull. Docker Hub answers "unauthorized" for repositories that don't exist, and newer
+Docker (the containerd image store) gives locally built images a digest too, so Owl can't tell on the host.
+Built on the host: nothing to scan (mark the repository in-house if it's yours). A private Docker Hub
+repository: **Add login**.
 
 ### "not in the registry (pulled from a mirror, deleted, or built locally)"
 

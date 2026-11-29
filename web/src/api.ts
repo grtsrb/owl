@@ -62,9 +62,30 @@ export interface Report {
   stages: string[];
 }
 
+export interface HostInfo {
+  engineVersion: string; enginePlatform?: string; operatingSystem: string; osVersion?: string;
+  kernelVersion?: string; architecture: string;
+  /** Why Owl doesn't score the engine / the OS ("" or absent = it does). */
+  engineNote?: string; osNote?: string;
+}
+
+/** A source: a Kubernetes cluster or a Docker host (kind, fixed at creation). */
 export interface Cluster {
-  name: string; stage: string; tenant: string; kubernetesVersion: string; agentVersion: string;
+  name: string; kind: "cluster" | "host"; stage: string; tenant: string; kubernetesVersion: string; agentVersion: string;
   lastSeenAt: string | null;
+  host?: HostInfo;
+  /** The agent pushes on changes (else it only polls every interval). */
+  events: boolean;
+  /** A push from a second Docker engine with this host's token was refused (within the hour). */
+  otherEngineAt?: string;
+  /** Pushes refused for coming too often within the last hour. */
+  refusedPushes?: { count: number; last: string };
+}
+
+/** "Docker 29.10.1" for a host, the Kubernetes version for a cluster. */
+export function platformVersion(c: Cluster): string {
+  if (c.kind === "host") return c.host ? "Docker " + c.host.engineVersion : "";
+  return c.kubernetesVersion;
 }
 
 export interface Change {
@@ -288,7 +309,7 @@ export const api = {
   renameTenant: (from: string, name: string) => request<TenantInfo[]>("PATCH", `/api/v1/tenants/${encodeURIComponent(from)}`, { name }),
   deleteTenant: (name: string) => request<TenantInfo[]>("DELETE", `/api/v1/tenants/${encodeURIComponent(name)}`),
 
-  addCluster: (c: { name: string; stage: string; tenant: string }) =>
+  addCluster: (c: { name: string; kind?: "cluster" | "host"; stage: string; tenant: string }) =>
     request<{ cluster: Cluster; token: string }>("POST", "/api/v1/clusters", c),
   editCluster: (name: string, c: { stage: string; tenant: string }) =>
     request<Cluster>("PATCH", `/api/v1/clusters/${encodeURIComponent(name)}`, c),
@@ -312,6 +333,8 @@ export const api = {
   settings: () => request<ServerSettings>("GET", "/api/v1/settings"),
   saveSettings: (s: ServerSettings) => request<ServerSettings>("PUT", "/api/v1/settings", s),
   agentManifestURL: "/api/v1/agent/manifest",
+  /** The Docker host agent's Compose file (public: no secrets, so a host can curl it). */
+  hostComposeURL: "/api/v1/agent/host-compose",
 
   ops: () => request<Ops>("GET", "/api/v1/ops"), // admin-only read
   saveOps: (o: OpsSettings) => request<Ops>("PUT", "/api/v1/ops", o),
@@ -497,5 +520,23 @@ export function agentSecretYAML(serverURL: string, token: string): string {
     `  OWL_TOKEN: ${JSON.stringify(token)}`,
   ];
   if (serverURL.startsWith("http://")) lines.push(`  OWL_ALLOW_INSECURE_HTTP: "true" # plain HTTP: local development only`);
+  return lines.join("\n") + "\n";
+}
+
+/** The .env next to a Docker host's compose.yaml: server URL and token (made here, never in a URL). */
+export function hostEnvFile(serverURL: string, token: string): string {
+  const lines = [
+    "# Owl agent for a Docker host — keep this file private (it holds the token):",
+    "#   chmod 600 .env && docker compose up -d",
+    `OWL_SERVER_URL=${serverURL || "https://SET-SERVER-URL-IN-SETTINGS"}`,
+    `OWL_TOKEN=${token}`,
+  ];
+  if (serverURL.startsWith("http://")) lines.push("OWL_ALLOW_INSECURE_HTTP=true # plain HTTP: local development only");
+  lines.push(
+    "# The Docker socket's group, for socket-proxy: stat -c %g /var/run/docker.sock",
+    "DOCKER_GID=",
+    "# Rootless Docker: the socket is elsewhere, e.g. /run/user/1000/docker.sock",
+    "# DOCKER_SOCKET=/var/run/docker.sock",
+  );
   return lines.join("\n") + "\n";
 }

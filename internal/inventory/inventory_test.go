@@ -202,3 +202,45 @@ func TestCustomBeatsOverride(t *testing.T) {
 		t.Errorf("ignore must still win over a built-in: %+v %q", id, ov)
 	}
 }
+
+// A Docker host contributes its engine and OS as components (like a cluster's Kubernetes version), its
+// containers like workloads; OS versions keep their name ("24.04").
+func TestHostInventory(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cat, _ := catalog.Builtin()
+	h, _ := db.CreateSource(ctx, store.NewSource{Name: "aws-sftp", Kind: store.KindHost, Stage: store.StageLive, Tenant: "DevOps"})
+	snap := &snapshot.Snapshot{SchemaVersion: 1, Host: &snapshot.Host{EngineVersion: "28.5.2", EnginePlatform: catalog.UpstreamEngine,
+		OperatingSystem: "Ubuntu 24.04.1 LTS", OSVersion: "24.04", Architecture: "x86_64", EngineID: "e1"},
+		Workloads: []snapshot.Workload{{Kind: snapshot.KindCompose, Namespace: "sftp", Name: "rclone", DesiredReplicas: 1,
+			Containers: []snapshot.Container{{Name: "rclone", Image: "nginx:1.27.3"}}}}}
+	if _, err := db.Ingest(ctx, h.ID, snap); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := Build(ctx, db, cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Instance{}
+	for _, cv := range inv.Components {
+		for _, in := range cv.Instances {
+			got[cv.ID] = in
+		}
+	}
+	if in := got["docker-engine"]; in.Version != "28.5.2" || in.Cluster != "aws-sftp" || in.NoPatch || in.Image != "Docker Engine 28.5.2" {
+		t.Errorf("engine: %+v", in)
+	}
+	if in := got["ubuntu"]; in.Version != "24.04" || !in.NoPatch || in.Image != "Ubuntu 24.04.1 LTS" {
+		t.Errorf("os: %+v", in)
+	}
+	if in := got["nginx"]; in.Kind != snapshot.KindCompose || in.Namespace != "sftp" {
+		t.Errorf("container: %+v", in)
+	}
+	if _, ok := got["kubernetes"]; ok {
+		t.Error("a host has no Kubernetes version")
+	}
+}

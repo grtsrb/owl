@@ -801,3 +801,27 @@ func TestExpiryBlockDays(t *testing.T) {
 		t.Error("block without expiring logins")
 	}
 }
+
+// A Docker host's first report is "New Docker host connected", with its engine (a source: host component).
+func TestNewHostMessage(t *testing.T) {
+	e := newEnv(t)
+	e.set(KeyNewCluster, "on")
+	e.cluster("it-hetzner", "IT")
+	e.check() // initial
+
+	ctx := context.Background()
+	h, err := e.db.CreateSource(ctx, store.NewSource{Name: "aws-gitlab", Kind: store.KindHost, Stage: store.StageLive, Tenant: "DevOps"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Ingest(ctx, h.ID, &snapshot.Snapshot{SchemaVersion: 1, Host: &snapshot.Host{EngineID: "e", EngineVersion: "28.5.2"}}); err != nil {
+		t.Fatal(err)
+	}
+	e.crit("docker-engine@aws-gitlab")
+	e.rep.Components[0].Name = "Docker Engine"
+	e.check()
+	got := e.mm.texts()
+	if len(got) != 1 || !strings.Contains(got[0], "New Docker host connected: aws-gitlab") || !strings.Contains(got[0], "Docker Engine `1.0.0` — **Critical**") {
+		t.Fatalf("got %q", got)
+	}
+}

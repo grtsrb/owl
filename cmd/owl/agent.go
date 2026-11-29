@@ -29,20 +29,31 @@ func runAgent(args []string) error {
 	printOnly := fs.Bool("print", false, "collect once and print the snapshot as JSON instead of pushing")
 	interval := fs.Duration("interval", envDuration("OWL_INTERVAL", 15*time.Minute), "collection interval")
 	server := fs.String("server", os.Getenv("OWL_SERVER_URL"), "server base URL (env OWL_SERVER_URL)")
+	docker := fs.Bool("docker", os.Getenv("OWL_AGENT_DOCKER") == "true",
+		"report this Docker host instead of a Kubernetes cluster, through the socket proxy in DOCKER_HOST (env OWL_AGENT_DOCKER=true)")
 	_ = fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	cfg, err := kubeConfig(*kubeconfig, *kubeContext)
-	if err != nil {
-		return err
+	var col agent.Source
+	if *docker {
+		base, err := agent.DockerBaseURL(os.Getenv("DOCKER_HOST"))
+		if err != nil {
+			return err
+		}
+		col = &agent.DockerCollector{BaseURL: base, Version: version, HTTP: agent.NewDockerHTTPClient()}
+	} else {
+		cfg, err := kubeConfig(*kubeconfig, *kubeContext)
+		if err != nil {
+			return err
+		}
+		cfg.UserAgent = "owl-agent/" + version
+		cfg.QPS, cfg.Burst = 5, 10 // be gentle with the API server
+		client, err := kubernetes.NewForConfig(cfg)
+		if err != nil {
+			return err
+		}
+		col = &agent.Collector{Client: client, Version: version}
 	}
-	cfg.UserAgent = "owl-agent/" + version
-	cfg.QPS, cfg.Burst = 5, 10 // be gentle with the API server
-	client, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
-	col := &agent.Collector{Client: client, Version: version}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -58,9 +69,10 @@ func runAgent(args []string) error {
 	}
 
 	a := &agent.Agent{
-		Collector: col,
-		Log:       log,
-		HTTP:      agent.NewHTTPClient(),
+		Source:  col,
+		Version: version,
+		Log:     log,
+		HTTP:    agent.NewHTTPClient(),
 		Config: agent.Config{
 			ServerURL: *server,
 			Token:     os.Getenv("OWL_TOKEN"), // env only: never accept the token as a flag (shows in ps)

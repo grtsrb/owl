@@ -221,6 +221,44 @@ kubectl -n owl create secret generic owl-agent \
 
 > **Why:** the agent only pushes and only reads. The server never connects into your clusters and stores no kubeconfigs, so a compromised Owl can't reach them, and the agent's role can't read Secrets or change anything. The token sits in a Secret you apply from a file, never in a URL or a command line.
 
+## 4b. Connect a Docker host
+
+Plain Docker / Compose machines (an SFTP box, GitLab, self-hosted Sentry, …) report like clusters: their
+containers, images, Docker Engine and OS. The agent runs on the host in Compose, next to a socket proxy.
+
+**Settings → Clusters & hosts → Add host**: enter name, stage, tenant, then download the `.env` (it holds
+the token) and run on the host:
+
+```bash
+sudo mkdir -p /opt/owl-agent && cd /opt/owl-agent
+sudo curl -fsSL https://owl.example.com/api/v1/agent/host-compose -o compose.yaml
+# copy the downloaded .env here (rename "env" to ".env" if the browser dropped the dot), then:
+sudo sed -i "s/^DOCKER_GID=.*/DOCKER_GID=$(stat -c %g /var/run/docker.sock)/" .env
+sudo chmod 600 .env
+sudo docker compose up -d
+```
+
+Or from your machine with the [CLI](cli.md): `owl host add aws-gitlab --stage live --tenant DevOps
+--env-file owl-agent.env` writes the `.env` (mode 0600) — copy it to the host as `.env`.
+
+The first report arrives within about 30 seconds; in **Settings → Clusters & hosts** the host then shows
+**live**: the agent follows Docker's events and pushes right after a container or image changes (at most once
+a minute), plus every 15 minutes as a heartbeat. Rootless Docker: set `DOCKER_SOCKET` in `.env` to its socket
+(e.g. `/run/user/1000/docker.sock`) and `DOCKER_GID` to your user's group.
+
+### What the host Compose file contains
+
+- `socket-proxy` (wollomatic/socket-proxy, pinned by digest) — the only container that mounts the Docker
+  socket. It answers **only** `GET /version`, `/info`, `/containers/json`, `/images/json` and `/events`,
+  and only to the agent's container; everything else is refused (no container inspect — that would show
+  every container's environment, i.e. passwords; no logs, no exec, nothing that changes anything). It runs as
+  an unprivileged user in the socket's group, with a read-only filesystem and all capabilities dropped, on a
+  network with no way out.
+- `owl-agent` (`owl agent --docker`, the slim agent image) — reads the proxy and pushes to Owl. It never sees
+  the socket.
+
+> **Why:** the Docker socket has no read-only mode — even mounted `:ro`, anything that can talk to it can start a privileged container, i.e. become root on the host. So the agent never talks to it: the proxy is the only supported setup, and it allows exactly the read-only requests the agent makes. Owl never connects to a host and holds no SSH keys, like it holds no kubeconfigs.
+
 ## Image scanning
 
 The server image includes Trivy (pinned by digest). Scanning starts on its own: the first start downloads

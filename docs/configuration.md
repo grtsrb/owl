@@ -165,9 +165,17 @@ refuses to start with a partial configuration.
 | `--context` | — | current | Kube context (out-of-cluster only). |
 | `--once` | — | | Collect and push once, then exit. |
 | `--print` | — | | Collect once and print the snapshot JSON instead of pushing. Needs no server or token. |
+| `--docker` | `OWL_AGENT_DOCKER=true` | `false` | Report this Docker host instead of a Kubernetes cluster (the host Compose file sets it). |
+| — | `DOCKER_HOST` | — | With `--docker`: the socket proxy, `tcp://socket-proxy:2375`. Only `tcp://` is accepted — the agent never uses the Docker socket itself. |
 
-The agent tries a push up to 4 times (waiting 2 s, 4 s, 8 s in between) on network errors, `5xx`
-and `429`; if all fail, the next interval tries again. It never retries `4xx` (bad or revoked token, incompatible schema) — those need a fix.
+In the host's `.env` (read by `compose.yaml`): `OWL_SERVER_URL`, `OWL_TOKEN`, `DOCKER_GID` (the Docker socket's
+group, `stat -c %g /var/run/docker.sock`; required) and optionally `DOCKER_SOCKET` (default
+`/var/run/docker.sock`; rootless Docker: `/run/user/<uid>/docker.sock`).
+
+The agent tries a push up to 4 times (waiting 2 s, 4 s, 8 s in between — or the server's `Retry-After` on
+`429`, up to 2 minutes) on network errors, `5xx` and `429`; if all fail, the next interval tries again. A host
+agent also pushes after changes: 10 s after the last Docker event (at most 60 s after the first), never
+closer than 60 s to the previous push. It never retries `4xx` (bad or revoked token, incompatible schema) — those need a fix.
 
 > **Why:** retrying a `4xx` can't help — a revoked token or an incompatible version needs a person — and hammering the server with it would only fill its logs. Network errors and `5xx` are usually brief, so those are retried.
 
@@ -231,6 +239,7 @@ consistent while the server runs. See [Operations](operations.md).
 | What | Limit |
 |---|---|
 | Agent snapshot | 5 MiB compressed, 50 MiB uncompressed (~100k containers) → `413` |
+| Agent pushes | 1 accepted per cluster or host every 30 s → `429` + `Retry-After` |
 | Restore upload | 2 GiB (compressed and uncompressed) |
 | Cluster export import | 64 MiB |
 | Other JSON request bodies | 16 KiB |

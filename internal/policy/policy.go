@@ -105,7 +105,8 @@ func Position(v catalog.Version, ls []upstream.ReleaseLine) (idx int, exact bool
 
 // Resolve picks the target. lines are newest first (as upstream.Info.Lines). ok=false when there is
 // nothing to resolve against (no usable release data). EOL lines are never chosen as an LTS target;
-// if n-k lands on an EOL line, the target says so in Note.
+// if n-k lands on an EOL line, the closest newer supported line is the target and Note says why (only when
+// every line is EOL, or for a pin, is the target an EOL line — Note says so then).
 func Resolve(sp Spec, lines []upstream.ReleaseLine, now time.Time) (Target, bool) {
 	ls := UsableLines(lines)
 	t := Target{Policy: sp.Raw}
@@ -124,6 +125,18 @@ func Resolve(sp Spec, lines []upstream.ReleaseLine, now time.Time) (Target, bool
 			n = len(ls) - 1
 			// Appended: an earlier note ("no supported LTS line; …") still explains the choice.
 			t.Note = strings.TrimPrefix(t.Note+"; "+fmt.Sprintf("only %d release lines known; using the oldest", len(ls)), "; ")
+		}
+		// Never target an end-of-life line (DESIGN.md "Priority", 2026-11-29): Docker supports only its
+		// newest major, so n-1 would be an EOL line. Take the closest newer line that's still supported;
+		// if every line is EOL, keep the choice (pick notes it).
+		if IsEOL(ls[n], now) {
+			for i := n - 1; i >= 0; i-- {
+				if !IsEOL(ls[i], now) {
+					t.Note = strings.TrimPrefix(t.Note+"; "+fmt.Sprintf("n-%d (%s) is end-of-life, using %s", n, ls[n].Name, ls[i].Name), "; ")
+					n = i
+					break
+				}
+			}
 		}
 		return pick(ls[n])
 	}

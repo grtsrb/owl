@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
-import { agentSecretYAML, api, ApiError, download, useIsAdmin, writeErrorText, type Cluster, type OpsSettings, type ServerSettings } from "../api";
+import { agentSecretYAML, api, ApiError, download, hostEnvFile, platformVersion, useIsAdmin, writeErrorText, type Cluster, type OpsSettings, type ServerSettings } from "../api";
+import { SourceIcon } from "../icons";
 import { paginate, usePageSize } from "../model";
 import { useAppData } from "../App";
 import { Icon } from "../icons";
@@ -122,11 +123,12 @@ export function Dialog({ title, onClose, children }: { title: string; onClose?: 
 
 // ---------------- clusters ----------------
 
+type SourceKind = Cluster["kind"];
 type DialogState =
-  | { kind: "add" }
+  | { kind: "add"; source: SourceKind }
   | { kind: "edit"; c: Cluster }
   | { kind: "delete"; c: Cluster }
-  | { kind: "token"; cluster: string; token: string; rotated: boolean };
+  | { kind: "token"; cluster: string; source: SourceKind; token: string; rotated: boolean };
 
 function ClustersTab() {
   const { clusters, reload } = useAppData();
@@ -139,30 +141,33 @@ function ClustersTab() {
   const close = () => { setDlg(null); reload(); };
 
   async function rotate(c: Cluster) {
-    if (!confirm(`Rotate the token for ${c.name}? The current agent is rejected until its Secret is updated and the pod restarted.`)) return;
+    const until = c.kind === "host" ? "its .env is updated and the agent recreated" : "its Secret is updated and the pod restarted";
+    if (!confirm(`Rotate the token for ${c.name}? The current agent is rejected until ${until}.`)) return;
     const r = await w.run(() => api.rotateToken(c.name));
-    if (r) setDlg({ kind: "token", cluster: c.name, token: r.token, rotated: true });
+    if (r) setDlg({ kind: "token", cluster: c.name, source: c.kind, token: r.token, rotated: true });
   }
 
   return (
     <>
-      <Card title="Clusters" actions={<>
+      <Card title="Clusters & hosts" actions={<>
         <a className="btn" href={api.agentManifestURL} download="agent.yaml">Download agent.yaml</a>
-        <button className="btn primary" disabled={!canWrite} onClick={() => setDlg({ kind: "add" })}>+ Add cluster</button>
+        <a className="btn" href={api.hostComposeURL} download="compose.yaml">Download host compose.yaml</a>
+        <button className="btn primary" disabled={!canWrite} onClick={() => setDlg({ kind: "add", source: "cluster" })}>+ Add cluster</button>
+        <button className="btn primary" disabled={!canWrite} onClick={() => setDlg({ kind: "add", source: "host" })}>+ Add host</button>
       </>}>
-        {clusters.length === 0 ? <Empty>No clusters yet. Add one, then apply its agent manifest.</Empty> : (
+        {clusters.length === 0 ? <Empty>No clusters or hosts yet. Add a Kubernetes cluster (agent.yaml) or a Docker host (compose.yaml).</Empty> : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Cluster</th><th>Stage</th><th>Tenant</th><th>Kubernetes</th><th>Agent</th><th>Status</th><th></th></tr></thead>
+              <thead><tr><th>Name</th><th>Stage</th><th>Tenant</th><th>Version</th><th>Last report</th><th></th></tr></thead>
               <tbody>
                 {clusters.map((c) => (
                   <tr key={c.name}>
-                    <td><Link to={`/clusters/${encodeURIComponent(c.name)}`}><b>{c.name}</b></Link></td>
+                    <td style={{ whiteSpace: "nowrap" }}><Link to={`/clusters/${encodeURIComponent(c.name)}`}><b><SourceIcon kind={c.kind} />{c.name}</b></Link></td>
                     <td>{c.stage}</td><td>{c.tenant}</td>
-                    <td className="mono">{c.kubernetesVersion || "—"}</td><td className="mono">{c.agentVersion || "—"}</td>
+                    <td className="mono" style={{ whiteSpace: "nowrap" }} title={c.agentVersion ? `agent ${c.agentVersion}` : undefined}>{platformVersion(c) || "—"}</td>
                     <td><Status c={c} /></td>
                     <td>
-                      <div className="row" style={{ justifyContent: "flex-end", flexWrap: "nowrap" }}>
+                      <div className="row" style={{ justifyContent: "flex-end", gap: 6, minWidth: 150 }}>
                         <button className="btn small" disabled={!canWrite || w.busy} onClick={() => setDlg({ kind: "edit", c })}>Edit</button>
                         <button className="btn small" disabled={!canWrite || w.busy} onClick={() => rotate(c)}>Rotate token</button>
                         <button className="btn small danger" disabled={!canWrite || w.busy} onClick={() => setDlg({ kind: "delete", c })}>Delete</button>
@@ -180,10 +185,12 @@ function ClustersTab() {
       {settings.error ? <ErrorBox error={settings.error} retry={settings.reload} /> : !settings.data ? <Loading /> :
         <AgentSettings initial={settings.data} onSaved={settings.reload} canWrite={canWrite} />}
 
-      {dlg?.kind === "add" && <AddDialog onClose={close} onCreated={(cluster, token) => setDlg({ kind: "token", cluster, token, rotated: false })} />}
+      {dlg?.kind === "add" && <AddDialog source={dlg.source} onClose={close} onCreated={(cluster, token) => setDlg({ kind: "token", cluster, source: dlg.source, token, rotated: false })} />}
       {dlg?.kind === "edit" && <EditDialog c={dlg.c} onClose={close} />}
       {dlg?.kind === "delete" && <DeleteDialog c={dlg.c} onClose={close} />}
-      {dlg?.kind === "token" && <TokenDialog {...dlg} serverURL={settings.data?.serverURL ?? ""} onClose={close} />}
+      {dlg?.kind === "token" && (dlg.source === "host"
+        ? <HostTokenDialog {...dlg} serverURL={settings.data?.serverURL ?? ""} onClose={close} />
+        : <TokenDialog {...dlg} serverURL={settings.data?.serverURL ?? ""} onClose={close} />)}
     </>
   );
 }
@@ -193,8 +200,13 @@ function Status({ c }: { c: Cluster }) {
   const stale = Date.now() - new Date(c.lastSeenAt).getTime() > 45 * 60 * 1000;
   return (
     <span className="row" style={{ gap: 6 }}>
-      <span className={`dot ${stale ? "lvl-high" : "lvl-ok"}`} aria-hidden />Reported {ago(c.lastSeenAt)}
+      <span style={{ whiteSpace: "nowrap" }}><span className={`dot ${stale ? "lvl-high" : "lvl-ok"}`} aria-hidden /> {ago(c.lastSeenAt)}</span>
       {stale && <Tag tone="warn" title="No report for 45+ minutes (agents push every 15)">stale</Tag>}
+      {!stale && c.kind === "host" && (c.events
+        ? <Tag tone="ok" title="The agent watches Docker events and pushes right after a change">live</Tag>
+        : <Tag tone="neutral" title="The agent only pushes every 15 minutes: its event stream isn't connected (is GET /events allowed by socket-proxy?)">polling only</Tag>)}
+      {c.otherEngineAt && <Tag tone="warn" title={`Another Docker engine pushed with this token ${ago(c.otherEngineAt)} and was refused: the token is used on two machines.`}>second engine</Tag>}
+      {c.refusedPushes && <Tag tone="warn" title={`${c.refusedPushes.count} pushes refused in the last hour for coming too often`}>pushing too often</Tag>}
     </span>
   );
 }
@@ -238,7 +250,7 @@ function AgentSettings({ initial, onSaved, canWrite }: { initial: ServerSettings
 
 const NEW = "__new";
 
-function AddDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (cluster: string, token: string) => void }) {
+function AddDialog({ source, onClose, onCreated }: { source: SourceKind; onClose: () => void; onCreated: (cluster: string, token: string) => void }) {
   const { stages } = useAppData();
   const tenants = useApi(api.tenants);
   const [name, setName] = useState("");
@@ -259,15 +271,16 @@ function AddDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (cl
       try { await api.addStage(finalStage); }
       catch (e) { if (!(e instanceof ApiError && e.status === 409)) { w.setMsg({ ok: false, text: writeErrorText(e) }); return; } }
     }
-    const r = await w.run(() => api.addCluster({ name, stage: finalStage, tenant: finalTenant }));
+    const r = await w.run(() => api.addCluster({ name, kind: source, stage: finalStage, tenant: finalTenant }));
     if (r) onCreated(r.cluster.name, r.token);
   }
 
   return (
-    <Dialog title="Add cluster" onClose={onClose}>
+    <Dialog title={source === "host" ? "Add Docker host" : "Add cluster"} onClose={onClose}>
+      {source === "host" && <p className="subtle" style={{ margin: 0 }}>A plain Docker / Compose machine. Its agent runs next to a socket proxy that only lets it read container and image lists — Owl never connects to the host.</p>}
       <label className="field">Name
-        <input className="input mono" placeholder="e.g. ds-prod" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} autoFocus />
-        <span className="subtle" style={{ fontWeight: 400 }}>Lowercase letters, digits and “-”. Can't be changed later (history refers to it).</span>
+        <input className="input mono" placeholder={source === "host" ? "e.g. aws-gitlab" : "e.g. ds-prod"} value={name} onChange={(e) => setName(e.target.value.toLowerCase())} autoFocus />
+        <span className="subtle" style={{ fontWeight: 400 }}>Lowercase letters, digits and “-”. Can't be changed later (history refers to it), and a host stays a host.</span>
       </label>
       <label className="field">Stage
         <select className="select" value={stage} onChange={(e) => setStage(e.target.value)}>
@@ -338,7 +351,7 @@ function DeleteDialog({ c, onClose }: { c: Cluster; onClose: () => void }) {
   }
   return (
     <Dialog title={`Delete ${c.name}?`} onClose={onClose}>
-      <p style={{ margin: 0 }}>This permanently removes the cluster's token, current state and <b>full change history</b>. Its agent is rejected right away.</p>
+      <p style={{ margin: 0 }}>This permanently removes the {c.kind === "host" ? "host" : "cluster"}'s token, current state and <b>full change history</b>. Its agent is rejected right away.</p>
       <div className="callout info"><Icon.info /><span>To cut off an agent but keep the data, use <b>Rotate token</b> instead.</span></div>
       <div className="row">
         <button className="btn" disabled={w.busy} onClick={exportFirst}>Export cluster data (JSON) first</button>
@@ -352,7 +365,7 @@ function DeleteDialog({ c, onClose }: { c: Cluster; onClose: () => void }) {
       <div className="row" style={{ justifyContent: "flex-end" }}>
         <button className="btn" onClick={onClose}>Cancel</button>
         <button className="btn danger solid" disabled={typed !== c.name || w.busy}
-          onClick={async () => { if (await w.run(() => api.deleteCluster(c.name))) onClose(); }}>Delete cluster</button>
+          onClick={async () => { if (await w.run(() => api.deleteCluster(c.name))) onClose(); }}>Delete {c.kind === "host" ? "host" : "cluster"}</button>
       </div>
     </Dialog>
   );
@@ -393,6 +406,53 @@ function TokenDialog({ cluster, token, rotated, serverURL, onClose }: {
         {copied === "failed" && <p className="err-text">Copy failed (the clipboard needs HTTPS or localhost). Select the text instead.</p>}
       </div>
       <div className="callout info"><Icon.info /><span>The cluster shows <b>waiting for first report</b> until the agent checks in (usually under a minute).</span></div>
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        <button className="btn primary" onClick={() => { if (confirm("Close? The token won't be shown again.")) onClose(); }}>I saved the token — close</button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Shown once after Add host / Rotate token for a Docker host: the .env (token) made here, plus the commands. */
+function HostTokenDialog({ cluster, token, rotated, serverURL, onClose }: {
+  cluster: string; token: string; rotated: boolean; serverURL: string; onClose: () => void;
+}) {
+  const [copied, setCopied] = useState("");
+  const base = serverURL || window.location.origin;
+  const commands = rotated
+    ? `# on ${cluster}, in the agent's directory (e.g. /opt/owl-agent):
+# replace the OWL_TOKEN line in .env with the new token, then
+docker compose up -d --force-recreate owl-agent`
+    : `# on ${cluster}:
+sudo mkdir -p /opt/owl-agent && cd /opt/owl-agent
+sudo curl -fsSL ${base}${api.hostComposeURL} -o compose.yaml
+# copy the downloaded .env here, then set the Docker socket's group:
+sudo sed -i "s/^DOCKER_GID=.*/DOCKER_GID=$(stat -c %g /var/run/docker.sock)/" .env
+sudo chmod 600 .env
+sudo docker compose up -d`;
+  async function copy(what: string, text: string) {
+    try { await navigator.clipboard.writeText(text); setCopied(what); } catch { setCopied("failed"); }
+  }
+  return (
+    <Dialog title={rotated ? `New token for ${cluster}` : `Install the agent on ${cluster}`}>
+      <div className="callout warn"><Icon.warn /><span><b>Shown only once.</b> After you close this, the token can't be seen again. If you lose it, rotate the token.</span></div>
+      {!serverURL && <div className="callout warn"><Icon.warn /><span>No server URL is set (Settings → Clusters &amp; hosts), so the .env contains a placeholder. Edit it before starting the agent.</span></div>}
+      <div className="stack">
+        <h2>1 · The token file (.env)</h2>
+        <div className="row">
+          <button className="btn primary" onClick={() => download(".env", hostEnvFile(serverURL, token), "text/plain")}>Download .env</button>
+          <button className="btn" onClick={() => copy("token", token)}>{copied === "token" ? "Token copied" : "Copy raw token"}</button>
+          {!rotated && <a className="btn" href={api.hostComposeURL} download="compose.yaml">Download compose.yaml</a>}
+        </div>
+        <p className="subtle" style={{ margin: 0 }}>Browsers may save it as <code>env</code> without the dot — rename it to <code>.env</code> next to <code>compose.yaml</code>. It holds the token: keep it <code>chmod 600</code>, never commit it.</p>
+      </div>
+      <div className="stack">
+        <h2>2 · Start the agent</h2>
+        <pre className="code">{commands}</pre>
+        <div className="row"><button className="btn small" onClick={() => copy("cmds", commands)}>{copied === "cmds" ? "Commands copied" : "Copy commands"}</button></div>
+        {copied === "failed" && <p className="err-text">Copy failed (the clipboard needs HTTPS or localhost). Select the text instead.</p>}
+      </div>
+      <div className="callout info"><Icon.info /><span>The host shows <b>waiting for first report</b> until the agent checks in (within about 30 seconds), then <b>live</b> once it follows Docker events.</span></div>
       <div className="row" style={{ justifyContent: "flex-end" }}>
         <button className="btn primary" onClick={() => { if (confirm("Close? The token won't be shown again.")) onClose(); }}>I saved the token — close</button>
       </div>
@@ -577,7 +637,7 @@ function BackupsTabInner() {
   const { reload: reloadData } = useAppData();
   const w = useWrite();
   const [confirm, setConfirm] = useState<{ what: string; run: () => Promise<{ safetyBackup: string }> } | null>(null);
-  const [token, setToken] = useState<{ cluster: string; token: string } | null>(null);
+  const [token, setToken] = useState<{ cluster: string; kind: SourceKind; token: string } | null>(null);
   const settings = useApi(api.settings);
 
   if (ops.error) return <ErrorBox error={ops.error} retry={ops.reload} />;
@@ -588,7 +648,7 @@ function BackupsTabInner() {
 
   async function importFile(f: File) {
     const r = await w.run(async () => api.importCluster(await f.text()));
-    if (r) { setToken({ cluster: r.cluster.name, token: r.token }); reloadData(); }
+    if (r) { setToken({ cluster: r.cluster.name, kind: r.cluster.kind ?? "cluster", token: r.token }); reloadData(); }
   }
 
   return (
@@ -649,7 +709,9 @@ function BackupsTabInner() {
         setConfirm(null);
         if (r) { w.setMsg({ ok: true, text: `Restored from ${confirm.what}. Safety backup of the previous state: ${r.safetyBackup}.` }); refresh(); reloadData(); }
       }} />}
-      {token && <TokenDialog cluster={token.cluster} token={token.token} rotated={false} serverURL={settings.data?.serverURL ?? ""} onClose={() => { setToken(null); reloadData(); }} />}
+      {token && (token.kind === "host"
+        ? <HostTokenDialog cluster={token.cluster} token={token.token} rotated={false} serverURL={settings.data?.serverURL ?? ""} onClose={() => { setToken(null); reloadData(); }} />
+        : <TokenDialog cluster={token.cluster} token={token.token} rotated={false} serverURL={settings.data?.serverURL ?? ""} onClose={() => { setToken(null); reloadData(); }} />)}
     </>
   );
 }

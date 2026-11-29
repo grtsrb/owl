@@ -444,3 +444,6 @@ label.btn.disabled { opacity: .45; cursor: not-allowed; }
 .vcounts { display: inline-flex; gap: 4px; }
 .vlink { text-decoration: none; }
 .vlink:hover .tag { filter: brightness(.95); text-decoration: underline; }
+
+/* Docker hosts (milestone 16): the host icon next to a source's name. */
+.src-icon { display: inline-flex; vertical-align: -2px; margin-right: 5px; color: var(--muted, currentColor); opacity: .8; }

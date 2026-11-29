@@ -129,6 +129,21 @@ owl cluster delete it-aws-prod                                     # asks; --yes
   `-o secret` prints the agent's Secret (server URL from Settings → Clusters); `-o json` both.
 - Then install the agent: `kubectl apply -f https://owl.example.com/api/v1/agent/manifest`.
 
+## Docker hosts (write token)
+
+```bash
+owl host add aws-gitlab --stage live --tenant DevOps --env-file owl-agent.env   # writes the host's .env (0600)
+owl host add aws-gitlab --stage live --tenant DevOps -o env                     # or prints it
+owl host rotate-token aws-gitlab --env-file owl-agent.env.new                   # then replace OWL_TOKEN on the host
+owl host delete aws-gitlab                                                       # asks; --yes in scripts
+```
+
+- `--env-file` never overwrites a file (checked before the host is created) and writes it with mode 0600.
+  Copy it to the host as `.env` next to `compose.yaml` (`curl -fsSL https://owl.example.com/api/v1/agent/host-compose
+  -o compose.yaml`), set `DOCKER_GID`, `docker compose up -d` — see [Installation](install.md#4b-connect-a-docker-host).
+- `owl clusters` lists clusters and hosts (KIND column; VERSION is the Kubernetes or Docker Engine version);
+  `--cluster` filters take host names too.
+
 ## Users
 
 `owl users list` shows everyone with role, status, whether a users file manages them, and last sign-in.
@@ -238,6 +253,7 @@ owl db user reset-link --email you@example.com  # emergency: link that sets a pa
 owl db user delete --email old@example.com      # refuses to delete the last active admin
 
 owl db cluster add --name it-aws-prod --stage live --tenant IT   # prints the agent token once (stdout)
+owl db cluster add --kind host --name aws-gitlab --stage live --tenant DevOps   # a Docker host
 owl db cluster list
 owl db cluster rotate-token --name it-aws-prod
 owl db cluster delete --name it-aws-prod

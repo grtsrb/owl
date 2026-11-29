@@ -14,6 +14,7 @@
 # Vendor build suffixes (-hardened3, -build20240305, -debian-12-r20, -alpine, ...) are stripped
 # generically; the exact image is always kept for display.
 #   source: cluster — not matched by image; version comes from the cluster itself (node kubeletVersion).
+#   source: host    — the same for a Docker host: its Docker Engine (/version) or OS (/info VERSION_ID).
 #   bundledWith: image -> rke2 | k3s, for images the distribution ships and upgrades itself
 #               (rancher/hardened-*, rancher/mirrored-*). In a cluster of that distribution the action
 #               becomes "upgrade RKE2/k3s"; the level is unchanged. The image must also be in images.
@@ -41,6 +42,53 @@ components:
     source: cluster
     github: k3s-io/k3s
     osv: {ecosystem: Go, name: github.com/k3s-io/k3s}
+
+  # Docker hosts (milestone 16): from the engine's /version and the OS's /info, not from images.
+  # docker-engine is scored only for Docker's own builds (see catalog.UpstreamEngine).
+  - id: docker-engine
+    name: Docker Engine
+    source: host
+    github: moby/moby
+    releaseTagPrefix: "docker-"   # since 29.0 moby also tags its Go modules (api/v1.57.0, client/v0.6.3)
+    eol: docker-engine
+
+  - id: ubuntu
+    name: Ubuntu
+    source: host
+    eol: ubuntu
+    notes: Owl sees the release (24.04), not the point release — keep packages updated with apt.
+
+  - id: debian
+    name: Debian
+    source: host
+    eol: debian
+    notes: Owl sees the major release (12), not the point release — keep packages updated with apt.
+
+  - id: rhel
+    name: Red Hat Enterprise Linux
+    source: host
+    eol: rhel
+
+  - id: rocky-linux
+    name: Rocky Linux
+    source: host
+    eol: rocky-linux
+
+  - id: almalinux
+    name: AlmaLinux
+    source: host
+    eol: almalinux
+
+  - id: amazon-linux
+    name: Amazon Linux
+    source: host
+    eol: amazon-linux
+    notes: Owl sees the major release (2023), not the release date version — keep packages updated with dnf.
+
+  - id: alpine-linux
+    name: Alpine Linux
+    source: host
+    eol: alpine-linux
 
   - id: ingress-nginx
     name: ingress-nginx controller
@@ -664,3 +712,45 @@ components:
     name: CSI external-health-monitor
     images: [registry.k8s.io/sig-storage/csi-external-health-monitor-controller]
     github: kubernetes-csi/external-health-monitor
+
+  # ---------------------------------------------------------------------------------------------
+  # Docker hosts (milestone 16): what runs on the team's hosts.
+
+  - id: gitlab
+    name: GitLab
+    images: [gitlab/gitlab-ce, gitlab/gitlab-ee]
+    # Tags: 19.4.11-ce.0 / 19.4.11-ee.0 (the trailing .0 is the omnibus package revision).
+    versionPattern: '^(\d+)\.(\d+)\.(\d+)-(?:ce|ee)\.\d+$'
+    github: gitlabhq/gitlabhq                  # read-only mirror (no releases): archived status only
+    eol: gitlab                                # release lines and support dates
+    notes: Developed on gitlab.com — release lines come from endoflife.date; GitLab's security advisories
+      aren't in Owl's sources (see about.gitlab.com/releases). The image scan covers its bundled packages.
+
+  - id: sentry
+    name: Sentry (self-hosted)
+    # self-hosted releases every service with the same CalVer version (26.11.0); the images moved to
+    # ghcr.io in 2025 (Docker Hub's stopped being updated). Some self-hosted images are built locally
+    # (sentry-self-hosted-local) — those show as not in a registry; relay/snuba/symbolicator carry the release.
+    images:
+      - ghcr.io/getsentry/sentry
+      - ghcr.io/getsentry/relay
+      - ghcr.io/getsentry/snuba
+      - ghcr.io/getsentry/symbolicator
+      - getsentry/sentry
+      - getsentry/relay
+      - getsentry/snuba
+      - getsentry/symbolicator
+    github: getsentry/self-hosted
+    notes: A release every month (CalVer 26.11.0) — every month is a release line, so n-1 is strict; set a
+      per-component policy (e.g. n-2) if monthly upgrades are too often.
+
+  - id: rclone
+    name: rclone
+    images: [rclone/rclone, ghcr.io/rclone/rclone]
+    github: rclone/rclone
+
+  - id: socket-proxy
+    name: socket-proxy (wollomatic)
+    images: [wollomatic/socket-proxy, ghcr.io/wollomatic/socket-proxy]
+    github: wollomatic/socket-proxy
+    notes: Runs next to Owl's host agent (deploy/host/compose.yaml) — upgrade by changing the pinned image there.

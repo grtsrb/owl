@@ -75,6 +75,16 @@ type Score struct {
 	// TemplateLevel is the template version's own level when StillRunning raised it (what the action for
 	// the template is derived from).
 	TemplateLevel Level `json:"templateLevel,omitempty"`
+	// LTSLines: LinesBehind counts LTS releases only (target and running line are both LTS).
+	LTSLines bool `json:"ltsLines,omitempty"`
+}
+
+// LinesText: "2 release lines" / "1 LTS release" — how LinesBehind is counted.
+func (s Score) LinesText() string {
+	if s.LTSLines {
+		return Plural(s.LinesBehind, "LTS release")
+	}
+	return Plural(s.LinesBehind, "release line")
 }
 
 // RunningScore is the score of a version the pods still run (Instance.RunningVersions).
@@ -247,7 +257,7 @@ func ScoreInstance(in inventory.Instance, info *upstream.Info, target *policy.Ta
 		return s
 	}
 	if v.Compare(tv) >= 0 {
-		if s.LatestInLine != "" {
+		if s.LatestInLine != "" && !in.NoPatch {
 			if lv, ok := catalog.ParseVersion(s.LatestInLine, ""); ok && v.Compare(lv) < 0 {
 				s.add(LevelLow, "patch available: %s", s.LatestInLine)
 			}
@@ -256,6 +266,17 @@ func ScoreInstance(in inventory.Instance, info *upstream.Info, target *policy.Ta
 	}
 	targetPos, targetListed := policy.Position(tv, lines)
 	s.LinesBehind = pos - targetPos
+	if exact && targetListed && lines[pos].LTS && lines[targetPos].LTS {
+		// Both LTS: interim releases in between (Ubuntu 24.10, 25.04, 25.10) don't count — "1 LTS release
+		// behind", not "4 release lines" (DESIGN.md "Priority", 2026-11-29).
+		n := 0
+		for _, l := range lines[targetPos+1 : pos+1] {
+			if l.LTS {
+				n++
+			}
+		}
+		s.LinesBehind, s.LTSLines = n, true
+	}
 	if !targetListed {
 		// The target's line isn't in upstream data (e.g. an exact pin beyond it): positions can't count
 		// lines we don't know, so use the version distance itself.
@@ -269,12 +290,14 @@ func ScoreInstance(in inventory.Instance, info *upstream.Info, target *policy.Ta
 	case s.LinesBehind >= 2 && sup != "":
 		// Far behind, but upstream still supports this line (endoflife.date says so, and it doesn't end
 		// within EOLSoon): planning work, like one line behind — not the "probably unsupported" High.
-		s.add(LevelMedium, "%d release lines behind target %s (%s); %s", s.LinesBehind, target.Version, target.Policy, sup)
+		s.add(LevelMedium, "%s behind target %s (%s); %s", s.LinesText(), target.Version, target.Policy, sup)
 		s.Supported = sup
 	case s.LinesBehind >= 2:
-		s.add(LevelHigh, "%d release lines behind target %s (%s)", s.LinesBehind, target.Version, target.Policy)
+		s.add(LevelHigh, "%s behind target %s (%s)", s.LinesText(), target.Version, target.Policy)
 	case s.LinesBehind == 1:
-		s.add(LevelMedium, "1 release line behind target %s (%s)", target.Version, target.Policy)
+		s.add(LevelMedium, "%s behind target %s (%s)", s.LinesText(), target.Version, target.Policy)
+	case in.NoPatch:
+		// A host OS on the target's line: the point release is apt's/dnf's job and Owl can't see it.
 	default:
 		s.add(LevelLow, "patch available: %s", target.Version)
 	}

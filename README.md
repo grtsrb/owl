@@ -1,11 +1,12 @@
 # <img src="docs/owl-logo.svg" alt="" width="36" valign="middle"> Owl
 
-Owl keeps track of the third-party software running in your Kubernetes clusters — Grafana,
-ingress-nginx, CoreDNS, Redis, Postgres, Longhorn, Kubernetes/RKE2 itself and more — and tells you
-what to upgrade first and why.
+Owl keeps track of the third-party software running in your Kubernetes clusters and Docker hosts —
+Grafana, ingress-nginx, CoreDNS, Redis, Postgres, Longhorn, GitLab, Kubernetes/RKE2 and Docker Engine
+themselves and more — and tells you what to upgrade first and why.
 
 - A tiny **read-only agent** in each cluster reports which images run where (no Secrets, no write
-  access, push-only).
+  access, push-only). On a Docker host the same agent runs behind a socket proxy that only lets it list
+  containers and images, and pushes right after something changes.
 - The **server** maps images to upstream projects, checks release lines, end-of-life dates and
   security advisories, applies your version policy and gives every component a **priority level**
   with plain-language reasons ("CVE-2025-1974 (critical), fixed in 1.11.5").
@@ -27,6 +28,7 @@ Needs Docker, [k3d](https://k3d.io), kubectl, Go 1.27+ and Node 24+.
 echo 'GITHUB_TOKEN=<a GitHub token with no scopes>' > .env   # optional, avoids rate limits
 make dev-up      # 3 local k3d clusters with seeded workloads
 make stack-up    # server on http://127.0.0.1:8080 + an agent in every cluster
+make hosts-up    # optional: dev Docker hosts (dind) + this machine's Docker as a host
 ```
 
 `make stack-up` prints a one-time link for the first admin (`admin@owl.local`): open it and choose a
@@ -63,5 +65,6 @@ caps — invite-only sign-in with passwords or Google, email, Docker Compose/Kub
 Mattermost notifications: weekly digest and alerts, adding catalog components from the UI, and the
 `owl` CLI with personal API tokens and users from a file). Milestone 13 — a much longer built-in
 catalog of common infrastructure tools — is under way. v2 has started: the agent has its own slim image
-(milestone 14) and the server scans running images with Trivy (milestone 15); next are Docker hosts
-(roadmap in DESIGN.md).
+(milestone 14), the server scans running images with Trivy (milestone 15) and Docker hosts report like
+clusters (milestone 16); next: pushes on changes for clusters too (16.1) and software installed without
+Docker (17) — roadmap in DESIGN.md.

@@ -105,13 +105,39 @@ func (s *Server) audit(r *http.Request, action string, args ...any) {
 }
 
 func toClusterJSON(c *store.Cluster) clusterJSON {
-	return clusterJSON{c.Name, string(c.Stage), c.Tenant, c.KubernetesVersion, c.AgentVersion, c.LastSeenAt}
+	j := clusterJSON{Name: c.Name, Kind: string(c.Kind), Stage: string(c.Stage), Tenant: c.Tenant,
+		KubernetesVersion: c.KubernetesVersion, AgentVersion: c.AgentVersion, LastSeenAt: c.LastSeenAt, Events: c.Events}
+	if j.Kind == "" {
+		j.Kind = string(store.KindCluster)
+	}
+	if h := c.Host; h != nil {
+		j.Host = &hostJSON{EngineVersion: h.EngineVersion, EnginePlatform: h.EnginePlatform, OperatingSystem: h.OperatingSystem,
+			OSVersion: h.OSVersion, KernelVersion: h.KernelVersion, Architecture: h.Architecture}
+	}
+	if c.OtherEngineAt != nil && time.Since(*c.OtherEngineAt) <= store.EngineTakeover {
+		j.OtherEngineAt = c.OtherEngineAt
+	}
+	return j
+}
+
+// clusterStatus is toClusterJSON plus what only this server process knows (refused pushes).
+func (s *Server) clusterStatus(c *store.Cluster) clusterJSON {
+	j := toClusterJSON(c)
+	if h := c.Host; h != nil && j.Host != nil {
+		hp := s.cat().HostVersions(h.EngineVersion, h.EnginePlatform, h.OperatingSystem, h.OSVersion)
+		j.Host.EngineNote, j.Host.OSNote = hp.EngineNote, hp.OSNote
+	}
+	if rp := s.pushes.recentRefusals(c.ID, time.Now()); rp != nil {
+		j.RefusedPushes = &refusedJSON{Count: rp.Count, Last: rp.Last}
+	}
+	return j
 }
 
 // --- clusters ---
 
 type clusterBody struct {
 	Name   string `json:"name"`
+	Kind   string `json:"kind,omitempty"` // create only: cluster (default) | host; fixed afterwards
 	Stage  string `json:"stage"`
 	Tenant string `json:"tenant"`
 }
@@ -121,6 +147,10 @@ func (b *clusterBody) validate(needName bool) string {
 	switch {
 	case needName && !store.ValidClusterName(b.Name):
 		return "name: " + store.ClusterNameRule
+	case needName && b.Kind != "" && !store.SourceKind(b.Kind).Valid():
+		return "kind: cluster or host"
+	case !needName && b.Kind != "":
+		return "kind can't be changed (add a new host or cluster instead)"
 	case !store.ValidStageName(b.Stage):
 		return "stage: pick one of the configured stages"
 	case !store.ValidTenantName(b.Tenant):
@@ -140,12 +170,17 @@ func (s *Server) createCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, hash, prefix := auth.NewToken()
-	c, err := s.Store.CreateClusterWithToken(r.Context(), b.Name, store.Stage(b.Stage), b.Tenant, hash, prefix)
+	kind := store.SourceKind(b.Kind)
+	if kind == "" {
+		kind = store.KindCluster
+	}
+	c, err := s.Store.CreateSource(r.Context(), store.NewSource{Name: b.Name, Kind: kind, Stage: store.Stage(b.Stage),
+		Tenant: b.Tenant, TokenHash: hash, TokenPrefix: prefix})
 	if err != nil {
 		s.storeError(w, err)
 		return
 	}
-	s.audit(r, "cluster added", "cluster", c.Name, "stage", c.Stage, "tenant", c.Tenant)
+	s.audit(r, string(kind)+" added", "cluster", c.Name, "stage", c.Stage, "tenant", c.Tenant)
 	writeJSON(w, http.StatusCreated, map[string]any{"cluster": toClusterJSON(c), "token": token})
 }
 
@@ -187,10 +222,16 @@ func (s *Server) rotateToken(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteCluster(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	c, err := s.Store.GetCluster(r.Context(), name)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
 	if err := s.Store.DeleteCluster(r.Context(), name); err != nil {
 		s.storeError(w, err)
 		return
 	}
+	s.pushes.forget(c.ID) // SQLite reuses the highest id: a new source must not inherit this one's push slot
 	s.audit(r, "cluster deleted", "cluster", name)
 	s.kickNotify()
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
@@ -490,5 +531,21 @@ func (s *Server) agentManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="agent.yaml"`)
+	w.Write([]byte(m))
+}
+
+// hostCompose is the Compose file for a Docker host's agent (milestone 16), with the configured image.
+func (s *Server) hostCompose(w http.ResponseWriter, r *http.Request) {
+	st, err := s.loadSettings(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	m := deploy.HostCompose
+	if st.AgentImage != "" { // validated by reImage on save
+		m = strings.Replace(m, deploy.AgentImagePlaceholder, "image: "+st.AgentImage, 1)
+	}
+	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="compose.yaml"`)
 	w.Write([]byte(m))
 }

@@ -100,9 +100,38 @@ type CustomDeleted struct {
 	Overrides []string `json:"overrides"` // repositories mapped to it
 }
 
+// SourceKind: what an agent reports from — a Kubernetes cluster or a Docker host (milestone 16). Fixed at
+// creation. Both are "clusters" in the store and the API (`kind` tells them apart).
+type SourceKind string
+
+const (
+	KindCluster SourceKind = "cluster"
+	KindHost    SourceKind = "host"
+)
+
+func (k SourceKind) Valid() bool { return k == KindCluster || k == KindHost }
+
+// EngineTakeover: a second Docker engine pushing with a host's token is refused while the known engine
+// pushed within this time; after that the new one takes over (Docker reinstalled, machine replaced).
+const EngineTakeover = time.Hour
+
+// ErrOtherEngine: a host's token is used by a second Docker engine while the first is still pushing.
+var ErrOtherEngine = errors.New("this token is used by another Docker engine")
+
+// NewSource is a cluster or host to create, with its first agent token (TokenHash "" = none).
+type NewSource struct {
+	Name        string
+	Kind        SourceKind
+	Stage       Stage
+	Tenant      string
+	TokenHash   string
+	TokenPrefix string
+}
+
 type Cluster struct {
 	ID                int64
 	Name              string
+	Kind              SourceKind
 	Stage             Stage
 	Tenant            string
 	CreatedAt         time.Time
@@ -110,7 +139,17 @@ type Cluster struct {
 	KubernetesVersion string
 	AgentVersion      string
 	// NodeArch: the nodes' most common CPU architecture (amd64, arm64), "" before the first snapshot.
+	// A host: its engine's architecture.
 	NodeArch string
+	// Host: a Docker host's engine and OS from its last snapshot (nil for clusters and before the first).
+	Host *snapshot.Host
+	// EngineID: the Docker engine this host's token belongs to. OtherEngineID/At: the last push refused
+	// because another engine used the same token ("" / nil = none since the known engine last pushed).
+	EngineID      string
+	OtherEngineID string
+	OtherEngineAt *time.Time
+	// Events: the agent's last push said it watches for changes (pushes come right after them).
+	Events bool
 }
 
 // ImageRow is one container image of one workload in a cluster's current state.
@@ -134,6 +173,10 @@ const (
 	ChangeImageChanged   ChangeType = "image_changed"
 	ChangeK8sVersion     ChangeType = "kubernetes_version_changed"
 	ChangeClusterFirstIn ChangeType = "first_snapshot"
+	// Docker hosts (milestone 16).
+	ChangeEngineVersion  ChangeType = "engine_version_changed"
+	ChangeOSVersion      ChangeType = "os_changed"
+	ChangeEngineReplaced ChangeType = "engine_replaced"
 )
 
 type Change struct {
@@ -277,6 +320,7 @@ type AuditEntry struct {
 // ClusterImport is a cluster export brought back after a delete (milestone 7).
 type ClusterImport struct {
 	Name              string
+	Kind              SourceKind // "" = cluster (exports from before milestone 16)
 	Stage             string
 	Tenant            string
 	CreatedAt         time.Time
@@ -407,6 +451,8 @@ type Store interface {
 	CreateCluster(ctx context.Context, name string, stage Stage, tenant string) (*Cluster, error)
 	// CreateClusterWithToken creates the cluster and its first agent token atomically.
 	CreateClusterWithToken(ctx context.Context, name string, stage Stage, tenant, tokenHash, tokenPrefix string) (*Cluster, error)
+	// CreateSource creates a cluster or a Docker host (Kind), with its first agent token if TokenHash is set.
+	CreateSource(ctx context.Context, n NewSource) (*Cluster, error)
 	ListClusters(ctx context.Context) ([]Cluster, error)
 	GetCluster(ctx context.Context, name string) (*Cluster, error)
 	// UpdateCluster changes stage and tenant; both must exist (ErrUnknownStage / ErrUnknownTenant).
@@ -459,6 +505,7 @@ type Store interface {
 	ClusterByTokenHash(ctx context.Context, hash string) (*Cluster, error)
 
 	// Ingest replaces the cluster's current state with the snapshot and records changes, atomically.
+	// A host's snapshot from a second Docker engine is refused with ErrOtherEngine (and recorded).
 	Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapshot) (*IngestResult, error)
 	CurrentImages(ctx context.Context, clusterID int64) ([]ImageRow, error)
 	ListChanges(ctx context.Context, clusterName string, limit int) ([]Change, error)

@@ -5,7 +5,8 @@ import { api } from "../api";
 import { useAppData } from "../App";
 import { unrecognizedIn, workloadCount, workloadsFor } from "../clusterview";
 import { ago, CountBadges, Empty, ErrorBox, LevelBar, Loading, useApi } from "../ui";
-import { clusterCounts, k8sStatus } from "./Overview";
+import { clusterCounts, hostOSStatus, k8sStatus } from "./Overview";
+import { SourceIcon } from "../icons";
 
 export default function Clusters() {
   const { clusters, error } = useAppData();
@@ -19,36 +20,56 @@ export default function Clusters() {
     <>
       <div className="page-head">
         <div>
-          <h1>Clusters<DocHelp to={DOC_HELP.clusters} label="clusters, stages and tenants" /></h1>
-          <p className="muted">Everything running in each cluster: every workload, its image and what we know about it.</p>
+          <h1>Clusters &amp; hosts<DocHelp to={DOC_HELP.clusters} label="clusters, stages and tenants" /></h1>
+          <p className="muted">Everything running in each Kubernetes cluster and Docker host: every workload, its image and what we know about it.</p>
         </div>
-        <Link to="/settings/clusters" className="btn primary">+ Add cluster</Link>
+        <Link to="/settings/clusters" className="btn primary">+ Add cluster or host</Link>
       </div>
-      {clusters.length === 0 ? <Empty>No clusters yet. <Link to="/settings/clusters">Add one</Link>.</Empty> : (
+      {clusters.length === 0 ? <Empty>No clusters or hosts yet. <Link to="/settings/clusters">Add one</Link>.</Empty> : (
         <div className="ccards big">
           {clusters.map((cl) => {
             const counts = clusterCounts(report.data!.components, cl.name);
-            const k8s = k8sStatus(report.data!.components, cl.name);
+            const k8s = k8sStatus(report.data!.components, cl.name, cl.kind);
+            const os = cl.kind === "host" ? hostOSStatus(report.data!.components, cl.name) : null;
             const wl = workloadCount(workloadsFor(cl.name, report.data!, inv.data!));
             const unrec = unrecognizedIn(cl.name, inv.data!).length;
             return (
               <Link key={cl.name} to={`/clusters/${encodeURIComponent(cl.name)}`} className="cc2">
                 <span className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
                   <span className="stack" style={{ gap: 2 }}>
-                    <span className="cc2-name">{cl.name}</span>
+                    <span className="cc2-name"><SourceIcon kind={cl.kind} />{cl.name}</span>
                     <span className="subtle" style={{ margin: 0 }}>Tenant {cl.tenant}</span>
                   </span>
                   <span className="tag tone-info">{cl.stage}</span>
                 </span>
                 {cl.lastSeenAt ? (
                   <>
-                    <span className="cc2-k8s">
-                      <span className="stack" style={{ gap: 2 }}>
-                        <span className="subtle" style={{ margin: 0 }}>Kubernetes</span>
-                        <span className="mono">{cl.kubernetesVersion || "—"}</span>
+                    {cl.kind === "host" ? (
+                      <>
+                        <span className="cc2-k8s">
+                          <span className="stack" style={{ gap: 2 }}>
+                            <span className="subtle" style={{ margin: 0 }}>Docker Engine</span>
+                            <span className="mono">{cl.host?.engineVersion || "—"}</span>
+                          </span>
+                          {k8s ? <span className={`badge lvl-${k8s.level}`}>{k8s.text}</span> : <span className="subtle" style={{ margin: 0 }} title={cl.host?.engineNote}>not scored</span>}
+                        </span>
+                        <span className="cc2-k8s">
+                          <span className="stack" style={{ gap: 2 }}>
+                            <span className="subtle" style={{ margin: 0 }}>OS</span>
+                            <span className="mono">{cl.host?.operatingSystem || "—"}</span>
+                          </span>
+                          {os ? <span className={`badge lvl-${os.level}`}>{os.text}</span> : <span className="subtle" style={{ margin: 0 }} title={cl.host?.osNote}>not scored</span>}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="cc2-k8s">
+                        <span className="stack" style={{ gap: 2 }}>
+                          <span className="subtle" style={{ margin: 0 }}>Kubernetes</span>
+                          <span className="mono">{cl.kubernetesVersion || "—"}</span>
+                        </span>
+                        {k8s && <span className={`badge lvl-${k8s.level}`}>{k8s.text}</span>}
                       </span>
-                      {k8s && <span className={`badge lvl-${k8s.level}`}>{k8s.text}</span>}
-                    </span>
+                    )}
                     <span className="stack">
                       <LevelBar counts={counts} thin />
                       <CountBadges counts={counts} />

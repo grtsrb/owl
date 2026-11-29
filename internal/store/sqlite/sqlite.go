@@ -253,6 +253,16 @@ var migrations = []string{
 	INSERT INTO registry_scopes(prefix, login_id)
 		SELECT c.prefix, l.id FROM registry_credentials c JOIN registry_logins l ON l.seal_id = c.prefix;
 	DROP TABLE registry_credentials;`,
+	// Milestone 16: a source is a Kubernetes cluster or a Docker host (fixed at creation). host_info = the
+	// host's last snapshot.Host as JSON; engine_id = the Docker engine this host's token belongs to (the
+	// first one that pushed; cleared by a token rotation); other_engine_* = a second engine refused with
+	// the same token. events = the agent's last push said it watches for changes.
+	`ALTER TABLE clusters ADD COLUMN kind TEXT NOT NULL DEFAULT 'cluster' CHECK (kind IN ('cluster', 'host'));
+	ALTER TABLE clusters ADD COLUMN host_info TEXT NOT NULL DEFAULT '';
+	ALTER TABLE clusters ADD COLUMN engine_id TEXT NOT NULL DEFAULT '';
+	ALTER TABLE clusters ADD COLUMN other_engine_id TEXT NOT NULL DEFAULT '';
+	ALTER TABLE clusters ADD COLUMN other_engine_at TEXT;
+	ALTER TABLE clusters ADD COLUMN events INTEGER NOT NULL DEFAULT 0;`,
 }
 
 type DB struct{ db *sql.DB }
@@ -387,13 +397,15 @@ func parseTime(s sql.NullString) *time.Time {
 	return &t
 }
 
-const clusterCols = "id, name, stage, tenant, created_at, last_seen_at, kubernetes_version, agent_version, node_arch"
+const clusterCols = "id, name, stage, tenant, created_at, last_seen_at, kubernetes_version, agent_version, node_arch, " +
+	"kind, host_info, engine_id, other_engine_id, other_engine_at, events"
 
 func scanCluster(row interface{ Scan(...any) error }) (*store.Cluster, error) {
 	var c store.Cluster
-	var created string
-	var lastSeen sql.NullString
-	if err := row.Scan(&c.ID, &c.Name, &c.Stage, &c.Tenant, &created, &lastSeen, &c.KubernetesVersion, &c.AgentVersion, &c.NodeArch); err != nil {
+	var created, hostInfo string
+	var lastSeen, otherAt sql.NullString
+	if err := row.Scan(&c.ID, &c.Name, &c.Stage, &c.Tenant, &created, &lastSeen, &c.KubernetesVersion, &c.AgentVersion, &c.NodeArch,
+		&c.Kind, &hostInfo, &c.EngineID, &c.OtherEngineID, &otherAt, &c.Events); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -403,6 +415,13 @@ func scanCluster(row interface{ Scan(...any) error }) (*store.Cluster, error) {
 		c.CreatedAt = *t
 	}
 	c.LastSeenAt = parseTime(lastSeen)
+	c.OtherEngineAt = parseTime(otherAt)
+	if hostInfo != "" {
+		var h snapshot.Host
+		if json.Unmarshal([]byte(hostInfo), &h) == nil {
+			c.Host = &h
+		}
+	}
 	return &c, nil
 }
 
@@ -411,6 +430,14 @@ func (d *DB) CreateCluster(ctx context.Context, name string, stage store.Stage, 
 }
 
 func (d *DB) CreateClusterWithToken(ctx context.Context, name string, stage store.Stage, tenant, hash, prefix string) (*store.Cluster, error) {
+	return d.CreateSource(ctx, store.NewSource{Name: name, Kind: store.KindCluster, Stage: stage, Tenant: tenant, TokenHash: hash, TokenPrefix: prefix})
+}
+
+func (d *DB) CreateSource(ctx context.Context, n store.NewSource) (*store.Cluster, error) {
+	name, stage, tenant, hash, prefix := n.Name, n.Stage, n.Tenant, n.TokenHash, n.TokenPrefix
+	if !n.Kind.Valid() {
+		return nil, fmt.Errorf("%w: kind %q", store.ErrInvalid, n.Kind)
+	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -422,8 +449,8 @@ func (d *DB) CreateClusterWithToken(ctx context.Context, name string, stage stor
 	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tenants(name) VALUES (?)", tenant); err != nil {
 		return nil, err
 	}
-	res, err := tx.ExecContext(ctx, "INSERT INTO clusters(name, stage, tenant, created_at) VALUES (?,?,?,?)",
-		name, string(stage), tenant, now().Format(ts))
+	res, err := tx.ExecContext(ctx, "INSERT INTO clusters(name, kind, stage, tenant, created_at) VALUES (?,?,?,?,?)",
+		name, string(n.Kind), string(stage), tenant, now().Format(ts))
 	if err != nil {
 		if isUnique(err) {
 			return nil, store.ErrExists
@@ -570,6 +597,10 @@ func (d *DB) RotateToken(ctx context.Context, clusterID int64, hash, prefix stri
 	if err := revokeAll(ctx, tx, clusterID, at); err != nil {
 		return err
 	}
+	// A new token belongs to whichever Docker engine pushes with it first.
+	if _, err := tx.ExecContext(ctx, "UPDATE clusters SET engine_id='', other_engine_id='', other_engine_at=NULL WHERE id=?", clusterID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO agent_tokens(cluster_id, token_hash, prefix, created_at) VALUES (?,?,?,?)",
 		clusterID, hash, prefix, at); err != nil {
 		return err
@@ -596,27 +627,61 @@ func (d *DB) Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapsho
 	defer tx.Rollback()
 
 	var lastSeen sql.NullString
-	var oldK8s string
-	if err := tx.QueryRowContext(ctx, "SELECT last_seen_at, kubernetes_version FROM clusters WHERE id=?", clusterID).
-		Scan(&lastSeen, &oldK8s); err != nil {
+	var oldK8s, kind, oldHostInfo, engineID string
+	if err := tx.QueryRowContext(ctx, "SELECT last_seen_at, kubernetes_version, kind, host_info, engine_id FROM clusters WHERE id=?", clusterID).
+		Scan(&lastSeen, &oldK8s, &kind, &oldHostInfo, &engineID); err != nil {
 		return nil, err
 	}
 	first := !lastSeen.Valid
+	at := now()
+
+	var hostInfo string
+	var hostChanges []store.Change
+	if store.SourceKind(kind) == store.KindHost && snap.Host != nil {
+		h := snap.Host
+		if engineID != "" && h.EngineID != engineID {
+			// Another Docker engine pushes with this host's token. While the known one is still pushing, the
+			// second is refused (the state would flip between two machines); once the known one has been quiet
+			// for EngineTakeover (Docker reinstalled, host replaced), the new engine takes over.
+			if last := parseTime(lastSeen); last != nil && at.Sub(*last) < store.EngineTakeover {
+				if _, err := tx.ExecContext(ctx, "UPDATE clusters SET other_engine_id=?, other_engine_at=? WHERE id=?",
+					h.EngineID, at.Format(ts), clusterID); err != nil {
+					return nil, err
+				}
+				if err := tx.Commit(); err != nil {
+					return nil, err
+				}
+				return nil, store.ErrOtherEngine
+			}
+			hostChanges = append(hostChanges, store.Change{Type: store.ChangeEngineReplaced, OldValue: shortID(engineID), NewValue: shortID(h.EngineID)})
+		}
+		engineID = h.EngineID
+		b, _ := json.Marshal(h)
+		hostInfo = string(b)
+		var old snapshot.Host
+		if !first && json.Unmarshal([]byte(oldHostInfo), &old) == nil {
+			if old.EngineVersion != h.EngineVersion {
+				hostChanges = append(hostChanges, store.Change{Type: store.ChangeEngineVersion, OldValue: old.EngineVersion, NewValue: h.EngineVersion})
+			}
+			if old.OperatingSystem != h.OperatingSystem {
+				hostChanges = append(hostChanges, store.Change{Type: store.ChangeOSVersion, OldValue: old.OperatingSystem, NewValue: h.OperatingSystem})
+			}
+		}
+	}
 
 	old, err := currentImages(ctx, tx, clusterID)
 	if err != nil {
 		return nil, err
 	}
 	rows := store.RowsFromSnapshot(snap)
-	at := now()
 
 	var changes []store.Change
 	if first {
 		// Don't record hundreds of "added" events for the initial inventory.
 		changes = []store.Change{{Type: store.ChangeClusterFirstIn, NewValue: fmt.Sprintf("%d containers", len(rows))}}
 	} else {
-		changes = store.Diff(old, rows)
-		if oldK8s != snap.Cluster.KubernetesVersion {
+		changes = append(store.Diff(old, rows), hostChanges...)
+		if store.SourceKind(kind) == store.KindCluster && oldK8s != snap.Cluster.KubernetesVersion {
 			changes = append(changes, store.Change{Type: store.ChangeK8sVersion, OldValue: oldK8s, NewValue: snap.Cluster.KubernetesVersion})
 		}
 	}
@@ -653,8 +718,11 @@ func (d *DB) Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapsho
 	}
 
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE clusters SET last_seen_at=?, kubernetes_version=?, agent_version=?, node_arch=? WHERE id=?",
-		at.Format(ts), snap.Cluster.KubernetesVersion, snap.AgentVersion, nodeArch(snap), clusterID); err != nil {
+		`UPDATE clusters SET last_seen_at=?, kubernetes_version=?, agent_version=?, node_arch=?, host_info=?, engine_id=?,
+		events=?, other_engine_id=CASE WHEN other_engine_id=? THEN '' ELSE other_engine_id END,
+		other_engine_at=CASE WHEN other_engine_id=? THEN NULL ELSE other_engine_at END WHERE id=?`,
+		at.Format(ts), snap.Cluster.KubernetesVersion, snap.AgentVersion, nodeArch(snap), hostInfo, engineID,
+		snap.Events, engineID, engineID, clusterID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -978,8 +1046,19 @@ func (d *DB) SetSetting(ctx context.Context, key, value string) error {
 	return err
 }
 
+// shortID shortens a Docker engine ID for history entries (enough to tell two apart).
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
 // nodeArch is the nodes' most common CPU architecture (amd64, arm64): the platform an image is scanned for.
 func nodeArch(snap *snapshot.Snapshot) string {
+	if snap.Host != nil {
+		return snap.Host.GoArch()
+	}
 	n := map[string]int{}
 	best := ""
 	for _, nd := range snap.Cluster.Nodes {

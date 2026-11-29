@@ -184,8 +184,15 @@ func (d *DB) ImportCluster(ctx context.Context, imp store.ClusterImport, hash, p
 	if created.IsZero() {
 		created = now()
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO clusters(name, stage, tenant, created_at, kubernetes_version, agent_version)
-		VALUES (?,?,?,?,?,?)`, imp.Name, imp.Stage, imp.Tenant, created.UTC().Format(ts), imp.KubernetesVersion, imp.AgentVersion)
+	kind := imp.Kind
+	if kind == "" {
+		kind = store.KindCluster
+	}
+	if !kind.Valid() {
+		return nil, fmt.Errorf("%w: kind %q", store.ErrInvalid, kind)
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO clusters(name, kind, stage, tenant, created_at, kubernetes_version, agent_version)
+		VALUES (?,?,?,?,?,?,?)`, imp.Name, string(kind), imp.Stage, imp.Tenant, created.UTC().Format(ts), imp.KubernetesVersion, imp.AgentVersion)
 	if isUnique(err) {
 		return nil, store.ErrExists
 	} else if err != nil {

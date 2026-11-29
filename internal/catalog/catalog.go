@@ -23,7 +23,9 @@ type Component struct {
 	EOL          string   `json:"eol,omitempty"`
 	VersionParts int      `json:"versionParts,omitempty"`
 	TagPrefix    string   `json:"tagPrefix,omitempty"`
-	Source       string   `json:"source,omitempty"` // "cluster" = version from the cluster, not an image
+	// Source: "cluster" = version from the cluster's nodes (Kubernetes, RKE2, k3s), "host" = from a Docker
+	// host's engine or OS (milestone 16) — not from an image.
+	Source string `json:"source,omitempty"`
 	// ReleaseTagPrefix filters GitHub release tags to this component's own releases.
 	ReleaseTagPrefix string      `json:"releaseTagPrefix,omitempty"`
 	OSV              *OSVPackage `json:"osv,omitempty"`
@@ -81,7 +83,8 @@ func Builtin() (*Catalog, error) {
 	seen := map[string]bool{}
 	for i := range c.Components {
 		comp := &c.Components[i]
-		if comp.ID == "" || seen[comp.ID] || (len(comp.Images) == 0) == (comp.Source != "cluster") {
+		fromSource := comp.Source == "cluster" || comp.Source == "host"
+		if comp.ID == "" || seen[comp.ID] || (len(comp.Images) == 0) != fromSource || comp.Source != "" && !fromSource {
 			return nil, fmt.Errorf("builtin catalog: invalid or duplicate component %q", comp.ID)
 		}
 		seen[comp.ID] = true
@@ -130,6 +133,9 @@ type Identification struct {
 	// BundledWith: what ships this image (a distribution or a component id), from the catalog entry that
 	// matched. For a distribution, whether it applies depends on the cluster (the inventory checks).
 	BundledWith string
+	// NoPatch: the version has no patch level Owl can see (a host OS's VERSION_ID: "24.04", "12") — the
+	// scorer never says "patch available" within its line (DESIGN.md "Priority", 2026-11-29).
+	NoPatch bool
 }
 
 // Distributions are the Kubernetes distributions Owl reads from node versions (source: cluster).

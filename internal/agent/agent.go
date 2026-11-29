@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,15 +66,55 @@ func NewHTTPClient() *http.Client {
 	}
 }
 
-type Agent struct {
-	Collector *Collector
-	Config    Config
-	HTTP      *http.Client
-	Log       *slog.Logger
+// Source collects a snapshot: a Kubernetes cluster (Collector) or a Docker host (DockerCollector).
+type Source interface {
+	Collect(ctx context.Context) (*snapshot.Snapshot, error)
 }
 
-// Run collects and pushes every Interval until ctx is cancelled. Failures are logged and retried
-// on the next tick; a short jitter spreads agents so they don't all hit the server at once.
+// Watcher is a Source that can signal changes; the agent then pushes right after them and the regular
+// push becomes a heartbeat.
+type Watcher interface {
+	Watch(ctx context.Context, log func(msg string, args ...any)) <-chan struct{}
+}
+
+// Pushes on changes: after Quiet without further changes, at most MaxWait after the first one, and never
+// closer than MinGap to the previous push (a crash-looping container costs one push a minute).
+const (
+	eventQuiet   = 10 * time.Second
+	eventMaxWait = time.Minute
+	eventMinGap  = time.Minute
+)
+
+type Agent struct {
+	Source  Source
+	Version string
+	Config  Config
+	HTTP    *http.Client
+	Log     *slog.Logger
+	// now and the event timings are replaceable in tests.
+	now                          func() time.Time
+	quiet, maxWait, minGap       time.Duration
+	retryAfterCap, retryAfterMin time.Duration
+	noJitter                     bool
+}
+
+func (a *Agent) clock() time.Time {
+	if a.now != nil {
+		return a.now()
+	}
+	return time.Now()
+}
+
+func (a *Agent) timings() (quiet, maxWait, minGap time.Duration) {
+	if a.quiet == 0 {
+		return eventQuiet, eventMaxWait, eventMinGap
+	}
+	return a.quiet, a.maxWait, a.minGap
+}
+
+// Run pushes every Interval until ctx is cancelled — and, if the source is a Watcher, soon after each
+// change. Failures are logged and retried on the next tick; a short jitter spreads agents so they don't
+// all hit the server at once.
 func (a *Agent) Run(ctx context.Context) error {
 	if err := a.Config.Validate(); err != nil {
 		return err
@@ -81,21 +122,80 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.Config.Interval < time.Minute {
 		return fmt.Errorf("interval %s is too short (minimum 1m)", a.Config.Interval)
 	}
+	var changes <-chan struct{}
+	if w, ok := a.Source.(Watcher); ok {
+		changes = w.Watch(ctx, func(msg string, args ...any) { a.Log.Warn(msg, args...) })
+	}
 	jitter := time.Duration(rand.Int64N(int64(30 * time.Second)))
-	a.Log.Info("agent started", "server", a.Config.ServerURL, "interval", a.Config.Interval, "firstRunIn", jitter.Round(time.Second))
+	if a.noJitter {
+		jitter = 0
+	}
+	a.Log.Info("agent started", "server", a.Config.ServerURL, "interval", a.Config.Interval,
+		"firstRunIn", jitter.Round(time.Second), "pushOnChanges", changes != nil)
+	quiet, maxWait, minGap := a.timings()
+
+	start := a.clock()
+	heartbeat := start.Add(jitter) // the next regular push
+	var lastPush, firstChange, lastChange time.Time
 	timer := time.NewTimer(jitter)
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-changes:
+			now := a.clock()
+			if firstChange.IsZero() {
+				firstChange = now
+			}
+			lastChange = now
 		case <-timer.C:
+		}
+		now := a.clock()
+		due := heartbeat
+		if !firstChange.IsZero() {
+			ev := minTime(lastChange.Add(quiet), firstChange.Add(maxWait))
+			if !lastPush.IsZero() {
+				ev = maxTime(ev, lastPush.Add(minGap))
+			}
+			due = minTime(due, ev)
+		}
+		if now.Before(due) {
+			resetTimer(timer, due.Sub(now))
+			continue
 		}
 		if err := a.runCycle(ctx); err != nil {
 			a.Log.Error("cycle failed", "err", err)
 		}
-		timer.Reset(a.Config.Interval)
+		lastPush = a.clock()
+		firstChange, lastChange = time.Time{}, time.Time{}
+		heartbeat = lastPush.Add(a.Config.Interval)
+		resetTimer(timer, a.Config.Interval)
 	}
+}
+
+func resetTimer(t *time.Timer, d time.Duration) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+	t.Reset(d)
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // RunOnce validates the config, then collects and pushes a single snapshot.
@@ -110,7 +210,7 @@ func (a *Agent) runCycle(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, a.Config.Timeout)
 	defer cancel()
 	start := time.Now()
-	snap, err := a.Collector.Collect(ctx)
+	snap, err := a.Source.Collect(ctx)
 	if err != nil {
 		return fmt.Errorf("collect: %w", err)
 	}
@@ -118,7 +218,7 @@ func (a *Agent) runCycle(ctx context.Context) error {
 		return err
 	}
 	a.Log.Info("snapshot pushed", "workloads", len(snap.Workloads), "nodes", len(snap.Cluster.Nodes),
-		"took", time.Since(start).Round(time.Millisecond))
+		"events", snap.Events, "took", time.Since(start).Round(time.Millisecond))
 	return nil
 }
 
@@ -137,44 +237,71 @@ func (a *Agent) push(ctx context.Context, snap *snapshot.Snapshot) error {
 
 	backoff := 2 * time.Second
 	for attempt := 1; ; attempt++ {
-		retry, err := a.pushOnce(ctx, url, body)
+		retry, after, err := a.pushOnce(ctx, url, body)
 		if err == nil {
 			return nil
 		}
 		if !retry || attempt == 4 {
 			return fmt.Errorf("push (attempt %d): %w", attempt, err)
 		}
-		a.Log.Warn("push failed, retrying", "attempt", attempt, "in", backoff, "err", err)
+		wait := max(backoff, after) // the server's Retry-After (429), if longer
+		a.Log.Warn("push failed, retrying", "attempt", attempt, "in", wait, "err", err)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(backoff):
+		case <-time.After(wait):
 		}
 		backoff *= 2
 	}
 }
 
-func (a *Agent) pushOnce(ctx context.Context, url string, body []byte) (retry bool, err error) {
+// retryAfter reads a 429's Retry-After in seconds, capped (a server can't park the agent for long).
+func (a *Agent) retryAfter(h string) time.Duration {
+	capd := a.retryAfterCap
+	if capd == 0 {
+		capd = 2 * time.Minute
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(h))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	d := time.Duration(n) * time.Second
+	if a.retryAfterMin != 0 { // tests: scale seconds down
+		d = time.Duration(n) * a.retryAfterMin
+	}
+	return min(d, capd)
+}
+
+func (a *Agent) pushOnce(ctx context.Context, url string, body []byte) (retry bool, after time.Duration, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+a.Config.Token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Content-Encoding", "gzip")
-	req.Header.Set("User-Agent", "service-owl-agent/"+a.Collector.Version)
+	req.Header.Set("User-Agent", "service-owl-agent/"+a.Version)
 	resp, err := a.HTTP.Do(req)
 	if err != nil {
-		return true, err
+		return true, 0, err
 	}
 	defer resp.Body.Close()
-	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	msg := raw
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
+		msg = []byte(e.Error) // the server's JSON error: log the sentence, not escaped JSON
+	}
 	switch {
 	case resp.StatusCode < 300:
-		return false, nil
-	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-		return true, fmt.Errorf("server returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))
-	default: // 401/403/400: retrying won't help — likely a bad/revoked token or schema mismatch
-		return false, fmt.Errorf("server rejected snapshot: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+		return false, 0, nil
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return true, a.retryAfter(resp.Header.Get("Retry-After")), fmt.Errorf("server returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	case resp.StatusCode >= 500:
+		return true, 0, fmt.Errorf("server returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	default: // 401/403/400/409: retrying won't help — a bad/revoked token, schema mismatch, another engine
+		return false, 0, fmt.Errorf("server rejected snapshot: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
 }

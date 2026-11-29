@@ -20,10 +20,11 @@ import (
 
 func newTestAgent(url string) *Agent {
 	return &Agent{
-		Collector: &Collector{Client: fake.NewClientset(), Version: "test"},
-		Config:    Config{ServerURL: url, Token: "secret-token", Interval: time.Hour, Timeout: 30 * time.Second, AllowInsecureHTTP: true},
-		HTTP:      NewHTTPClient(),
-		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Source:  &Collector{Client: fake.NewClientset(), Version: "test"},
+		Version: "test",
+		Config:  Config{ServerURL: url, Token: "secret-token", Interval: time.Hour, Timeout: 30 * time.Second, AllowInsecureHTTP: true},
+		HTTP:    NewHTTPClient(),
+		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
 

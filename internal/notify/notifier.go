@@ -588,11 +588,15 @@ func (n *Notifier) unrecognizedDoc(repos []string, where map[string][]string, co
 func (n *Notifier) newClusterDoc(c store.Cluster, rep *report.Report, crit map[pair]*critical, unrec map[string][]string, knownRepos map[string]bool) Doc {
 	sc := scope{c.Name: true}
 	comps := componentsIn(rep, sc)
-	d := Doc{Title: "New cluster connected: " + c.Name}
+	what := "cluster"
+	if c.Kind == store.KindHost {
+		what = "Docker host"
+	}
+	d := Doc{Title: "New " + what + " connected: " + c.Name}
 	d.Intro = append(d.Intro, Ln(T("Stage "), B(string(c.Stage)), T(" · tenant "), B(c.Tenant), T(" · first report received")))
 	for _, ci := range comps {
-		if c := n.cat().ByID(ci.C.ID); c == nil || c.Source != "cluster" {
-			continue // only the cluster's own versions (kubernetes, rke2, k3s) here
+		if c := n.cat().ByID(ci.C.ID); c == nil || c.Source != "cluster" && c.Source != "host" {
+			continue // only the source's own versions here: kubernetes/rke2/k3s, or a host's Docker Engine and OS
 		}
 		for _, in := range ci.C.Instances {
 			if in.Cluster == c.Name {

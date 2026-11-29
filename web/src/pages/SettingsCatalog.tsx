@@ -129,7 +129,7 @@ function BuiltinCard() {
                         {cl.length > 0 ? `running in ${cl.length === 1 ? "1 cluster" : `${cl.length} clusters`}` : <span className="muted">not running</span>}
                       </span>
                     </td>
-                    <td className="mono small" style={{ overflowWrap: "anywhere", minWidth: 220 }}>{c.source === "cluster" ? "from the cluster's nodes" : (c.images ?? []).map((img) => (
+                    <td className="mono small" style={{ overflowWrap: "anywhere", minWidth: 220 }}>{c.source === "cluster" ? "from the cluster's nodes" : c.source === "host" ? "from a Docker host's engine or OS" : (c.images ?? []).map((img) => (
                       <div key={img}>{img}{c.bundledWith?.[img] && <span className="subtle"> ({builtin.find((b) => b.id === c.bundledWith![img])?.name ?? distroName(c.bundledWith[img])})</span>}</div>
                     ))}</td>
                     <td className="small" style={{ minWidth: 150 }}>

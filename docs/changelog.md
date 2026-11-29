@@ -2,6 +2,28 @@
 
 What each milestone shipped. Newest first.
 
+## Docker hosts (milestone 16)
+
+- **Docker / Compose hosts report like clusters**: Settings → Clusters & hosts → **Add host** gives a `.env`
+  (token) and a public `compose.yaml` (`/api/v1/agent/host-compose`): `owl agent --docker` behind
+  `wollomatic/socket-proxy`, which allows only `GET /version`, `/info`, `/containers/json`, `/images/json`,
+  `/events` — the agent never touches the Docker socket. Or `owl host add … --env-file`.
+- A Compose service is a workload (project = namespace), a container without Compose its own; stopped
+  containers count like scaled to 0. Only the Compose project/service labels leave the host.
+- **Pushes on changes**: the host agent follows Docker's events and pushes right after a change (at most
+  once a minute), plus every 15 minutes; hosts show **live** or **polling only**.
+- **Docker Engine and the host's OS are scored** (endoflife.date): Docker's own builds only (distro
+  packages follow the OS); Docker Desktop/OrbStack and Docker in a container are listed, not scored.
+- **Scoring rules** (everywhere): no "patch available" for OS releases; LTS lines count alone when target and
+  running line are LTS ("1 LTS release behind"; changes HAProxy, Prometheus and cert-manager texts too); a
+  policy never targets an end-of-life line (Docker supports only its newest major).
+- **Server push limit**: one accepted push per cluster or host every 30 s (`429` + `Retry-After`).
+- **One token, one engine**: a second Docker engine pushing with a host's token is refused (`409`) and shown.
+- Image scanning covers host images; an image only hosts run that Docker Hub refuses anonymously is
+  explained as "built on the host, or a private repository".
+- Built-ins: Docker Engine, 7 OSes, GitLab, Sentry (self-hosted), rclone, socket-proxy.
+- Dev: `make hosts-up` / `hosts-down`.
+
 ## Security: registry names checked by what they resolve to
 
 - A registry name that resolves to a local, link-local or cloud metadata address (e.g. a `*.nip.io` name for

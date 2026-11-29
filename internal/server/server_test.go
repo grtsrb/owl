@@ -78,7 +78,7 @@ func setup(t *testing.T) (*httptest.Server, *sqlite.DB, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer((&Server{Store: db, Catalog: cat, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
+	srv := httptest.NewServer((&Server{Store: db, Catalog: cat, IngestMinGap: -1, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
 	t.Cleanup(srv.Close)
 	return srv, db, token
 }

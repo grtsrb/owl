@@ -225,6 +225,55 @@ func TestClusterWrites(t *testing.T) {
 	}
 }
 
+// owl host add writes the host's .env (0600, never over an existing file) and the host is a host.
+func TestHostWrites(t *testing.T) {
+	e := newEnv(t)
+	write := map[string]string{"OWL_SERVER": e.url, "OWL_TOKEN": e.token("admin@example.com", store.ScopeWrite)}
+	envFile := filepath.Join(t.TempDir(), "owl-agent.env")
+	code, out, errs := e.run("", write, "host", "add", "aws-gitlab", "--stage", "live", "--tenant", "DevOps", "--env-file", envFile)
+	if code != 0 || out != "" || !strings.Contains(errs, "wrote "+envFile) {
+		t.Fatalf("host add: %d %q %s", code, out, errs)
+	}
+	fi, err := os.Stat(envFile)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("env file: %v %v", fi, err)
+	}
+	raw, _ := os.ReadFile(envFile)
+	tok := ""
+	for _, l := range strings.Split(string(raw), "\n") {
+		if v, ok := strings.CutPrefix(l, "OWL_TOKEN="); ok {
+			tok = v
+		}
+	}
+	c, err := e.db.ClusterByTokenHash(context.Background(), auth.Hash(tok))
+	if err != nil || c.Kind != store.KindHost || !strings.Contains(string(raw), "DOCKER_GID=") {
+		t.Fatalf("token in .env: %v %+v\n%s", err, c, raw)
+	}
+	// Never over an existing file — checked before a token is created.
+	if code, _, errs := e.run("", write, "host", "add", "aws-sftp", "--stage", "live", "--tenant", "DevOps", "--env-file", envFile); code != 1 || !strings.Contains(errs, "already exists") {
+		t.Fatalf("overwrite: %d %s", code, errs)
+	}
+	if _, err := e.db.GetCluster(context.Background(), "aws-sftp"); err == nil {
+		t.Fatal("a host was created although its token couldn't be written")
+	}
+	if code, out, _ := e.run("", write, "host", "rotate-token", "aws-gitlab", "-o", "env"); code != 0 || !strings.Contains(out, "OWL_TOKEN=inv_") {
+		t.Fatalf("rotate -o env: %d %s", code, out)
+	}
+	if code, out, _ := e.run("", write, "clusters"); code != 0 || !strings.Contains(out, "KIND") || !strings.Contains(out, "aws-gitlab") || !strings.Contains(out, "host") {
+		t.Fatalf("clusters: %d %s", code, out)
+	}
+	// delete checks the kind: `owl cluster delete` never removes a host (and vice versa).
+	if code, _, errs := e.run("", write, "cluster", "delete", "aws-gitlab", "--yes"); code != 1 || !strings.Contains(errs, "is a host") {
+		t.Fatalf("cluster delete of a host: %d %s", code, errs)
+	}
+	if code, _, errs := e.run("", write, "host", "delete", "aws-gitlab", "--yes"); code != 0 {
+		t.Fatalf("host delete: %d %s", code, errs)
+	}
+	if code, _, errs := e.run("", write, "cluster", "add", "x", "--stage", "live", "--tenant", "IT", "--env-file", envFile+"2"); code != 1 || !strings.Contains(errs, "Docker hosts") {
+		t.Fatalf("--env-file for a cluster: %d %s", code, errs)
+	}
+}
+
 func TestSavedTokenStaysWithItsServer(t *testing.T) {
 	e := newEnv(t)
 	tok := e.token("admin@example.com", store.ScopeRead)

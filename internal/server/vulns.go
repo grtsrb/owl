@@ -16,6 +16,7 @@ import (
 	"owl/internal/inventory"
 	"owl/internal/notify"
 	"owl/internal/scan"
+	"owl/internal/snapshot"
 	"owl/internal/store"
 	"owl/internal/upstream"
 )
@@ -332,6 +333,9 @@ func (s *Server) fillVulnImage(d *vulnData, img *vulnImageJSON, queue map[string
 	if img.Digest == "" {
 		img.State = stateUnscannable
 		img.Error = "not in a registry: built or imported on the node (no registry digest)"
+		if onHostsOnly(img) {
+			img.Error = "not in a registry: built or loaded on the host (no registry digest)"
+		}
 		if img.refused != "" {
 			img.Error = img.refused
 		}
@@ -354,6 +358,14 @@ func (s *Server) fillVulnImage(d *vulnData, img *vulnImageJSON, queue map[string
 		img.State = stateOK
 	}
 	img.NeedsLogin = st != nil && scan.IsAuthFailure(st.Error)
+	if img.NeedsLogin && st.Result == nil && onHostsOnly(img) && strings.HasPrefix(st.Error, "auth failed for anonymous") &&
+		(scan.Target{Ref: img.Ref}).Registry() == "docker.io" {
+		// Docker Hub answers "unauthorized" for a repository that doesn't exist. An image only Docker hosts
+		// run, with a Docker Hub name and no login for it, was most likely built on the host (the containerd
+		// image store gives local builds a digest too — DESIGN.md "Docker hosts"). A private repository is
+		// the other case, so Add login stays offered.
+		img.Error = "not found on Docker Hub — built on the host, or a private repository (add a login if it's private)"
+	}
 	if st == nil || st.Result == nil {
 		return
 	}
@@ -660,4 +672,17 @@ func (s *Server) deleteAcceptance(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, "vulnerability acceptance removed", "repository", b.Repository, "vuln", b.VulnID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// onHostsOnly: every place the image runs is a Docker host (its workloads are Compose services or containers).
+func onHostsOnly(img *vulnImageJSON) bool {
+	if len(img.Places) == 0 {
+		return false
+	}
+	for _, p := range img.Places {
+		if p.Kind != snapshot.KindCompose && p.Kind != snapshot.KindContainer {
+			return false
+		}
+	}
+	return true
 }

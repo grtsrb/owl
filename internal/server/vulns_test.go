@@ -79,7 +79,7 @@ func setupVulnsToken(t *testing.T) (*httptest.Server, *sqlite.DB, *Server, *fake
 			{ID: "CVE-D", Severity: "high", Fixed: "3.0", Package: "libc", Class: "os"},
 		}},
 	}}
-	s := &Server{Store: db, Catalog: cat, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Upstream: &upstream.Client{}}
+	s := &Server{Store: db, Catalog: cat, IngestMinGap: -1, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Upstream: &upstream.Client{}}
 	s.upstream = map[string]*upstream.Info{"redis": {ComponentID: "redis", Advisories: []upstream.Advisory{{
 		ID: "GHSA-owl", Aliases: []string{"CVE-OWL"}, Severity: "high",
 		Ranges: []upstream.AffectedRange{{Range: ">= 7.0.0, < 7.2.5", Patched: "7.2.5"}},

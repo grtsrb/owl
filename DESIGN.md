@@ -137,6 +137,28 @@ with its reasons (e.g. "CVE-2025-1974 (critical), fixed in 1.11.5", "release lin
 "Lines behind" counts release lines as upstream defines them: minors for Kubernetes, but Grafana and
 Redpanda ship a minor roughly monthly, so n-1 is strict there — use per-component policies.
 
+**Three rules agreed 2026-11-29 (milestone 16, Docker hosts)** — found by scoring real endoflife.date data for
+hosts before building; each was wrong advice, not just noise:
+- **No "patch available" for OS components** (Ubuntu, Debian, RHEL, Rocky, Alma, Amazon Linux, Alpine). Docker
+  reports the OS as os-release `VERSION_ID` (`24.04`, `12`, `2023`) — never the point release. Owl would
+  always see Ubuntu 24.04 as "behind 24.04.3" and say "Patch to 24.04.3", but `apt upgrade` does that and Owl
+  can't see whether it happened. So an OS on a supported line is ✅ (the component note says "keep packages
+  updated"); EOL, EOL soon and lines behind still apply. RHEL `9.4` vs `9.9` stays quiet too — a minor release
+  inside a RHEL major is a support-channel question Owl can't judge. Images and Docker Engine keep the rule.
+- **Count LTS lines only, when both the target and the running line are LTS.** Ubuntu 24.04 vs target 26.04
+  was "4 release lines behind" because the interim releases 24.10/25.04/25.10 (9 months of support, not run
+  on servers) were counted. Now it's "1 LTS release behind" (still Medium while 24.04 is supported). General
+  rule: it also changes HAProxy, Prometheus and cert-manager (the other components with LTS lines) — e.g.
+  Prometheus 3.5 LTS vs 3.13 LTS was "8 lines behind", now "1 LTS release behind"; a level drops from High
+  to Medium only for an LTS line 2+ LTS releases behind without lifecycle data. An EOL line is 🔴 either way.
+- **A policy never targets an end-of-life line.** When `n-k` (or the `lts-or-n-k` fallback) lands on an EOL
+  line, the target is the newest *supported* line instead, and the target's note says why. Docker supports
+  only its newest major, so `lts-or-n-1` targeted Docker 28 (EOL since 2026-05-13) and the action read
+  "policy lts-or-n-1 targets it"; now it's "Upgrade to 29.10.1". Levels don't change (an instance on an EOL
+  line is 🔴 regardless) — the target and the action become usable advice. Consequence: every host still on
+  Docker 27 or 28 is 🔴 Critical — honest (27.5.1 matches 5 fixable high-severity Docker advisories). If every
+  line is EOL, the newest one is used, as before, with the note.
+
 Policies (`internal/policy`): `lts-or-n-1` (default), `lts` (falls back to n-1), `latest`, `n-1`,
 `n-2`, `pin:<line or version>` (**per component only** — agreed 2026-11-25: a global pin would make one version every
 component's target; the API refuses it, `effectivePolicy` ignores an old one with a note); stored per scope (`global` or component id), editable via
@@ -518,7 +540,8 @@ Promotion drift across stages: "newer in staging, not yet in prod" and anomalies
 15. **Image scanning (Trivy), server-side** (built 2026-11-25), clusters first — the team's pain point is in-house images.
 15.1 **Registry credentials in the UI** (agreed 2026-11-26): see below.
 15.2 **Add a login where the scan fails** (agreed 2026-11-28): see below; with a dev GitLab and dev OpenZiti.
-16. **Docker hosts**: their images get scanning for free, because 15 exists by then.
+16. **Docker hosts** (detailed 2026-11-29): their images get scanning for free, because 15 exists by then.
+16.1 **Event-triggered pushes for clusters**, 17. **Software installed without Docker** (agreed 2026-11-29): see "Docker hosts".
 Then, only if needed: scanning of host-only images (see "Docker hosts"). GuardDuty & co.: "Later".
 
 ### Slim agent image (milestone 14)
@@ -724,37 +747,131 @@ image (or the one that does is rejected).
   `100.100.100.200` (refused as a metadata address) lies inside Ziti's default range — rare, but if Ziti ever
   hands it out, change the tunneler's DNS range.
 
-## Docker hosts (agreed 2026-11-25, milestone 16)
+## Docker hosts (agreed 2026-11-25, detailed 2026-11-29, milestone 16)
 - **What**: plain Docker / Compose hosts — their containers and images, plus Docker Engine and OS version.
-  Many hosts are being migrated to k8s, some stay; worth it. Containers on RKE2 nodes outside k8s and OS
-  package scanning of hosts: not now.
-- **A source has a kind**: `cluster` | `host`, same name, stage, tenant, token and status (waiting for first
-  report → OK → stale). Hosts appear in the cluster picker (host icon) and tenant presets. A Compose
-  project/service is a workload (`com.docker.compose.*` labels); a container without Compose is its own workload.
-  The host's "platform version" = Docker Engine + OS, **scored** like RKE2/Kubernetes via endoflife.date
-  (verified slugs only; e.g. Ubuntu past EOL → 🔴).
-- **Drift**: hosts take part in stage-order drift within their tenant like clusters (a staging host vs a live
-  cluster) — useful during the migration.
+  Many hosts are being migrated to k8s, some stay (e.g. an SFTP server with rclone, GitLab, self-hosted Sentry).
+  Containers on RKE2 nodes outside k8s: not now. Software installed without Docker (e.g. strongSwan): milestone 17.
+  Podman and Swarm: not supported (maybe later); a swarm node's containers are collected as plain containers.
+- **A source has a kind**: `cluster` | `host` — a `clusters` row with `kind`, fixed at creation (a host
+  migrated to k8s = add the cluster, later delete the host; drift covers the overlap). Same name, stage, tenant,
+  token, status (waiting → OK → stale), rotate, delete with export, audit, history. The API stays `/clusters`
+  with a `kind` field. The server refuses (400) a snapshot whose shape doesn't match the token's kind.
+  UI: "Clusters & hosts" (Settings, cluster picker with a host icon, tenant presets); table columns say "Where".
+  CLI: `owl host add|rotate-token|delete` (sends `kind: host`), `owl clusters` gets a KIND column, `--cluster`
+  filters take host names; `owl db cluster add --kind host`. Internally it stays "cluster".
+- **Wire contract**: additive, `SchemaVersion` stays 1 — a `host` block (engine version + platform name, OS,
+  OS version, kernel, arch, engine ID), containers, `events: true|false`.
+- **Workloads**: a Compose project is the namespace ("Project" in the UI), a service is a workload (kind
+  `compose`; replicas = its containers, so `--scale` works and recreating a container is no event); a container
+  without Compose is its own workload (kind `container`, no namespace). Stopped containers count
+  (`all=1`, like scaled-to-0). `compose run` one-offs (`com.docker.compose.oneoff=True`) are skipped — the
+  agent reads that label locally and never sends it.
+- **Sent**: container name, image, image ID, state, the `com.docker.compose.project`/`service` labels and the
+  `RepoDigests` of images that containers use (never the whole image list) — never other labels (they often hold
+  secrets, e.g. Traefik basic-auth hashes). Identity from the token, as for clusters.
 - **Agent on the host**: one Compose file, generated by the server like the k8s manifest, two containers —
-  `wollomatic/socket-proxy` (pinned) with an exact path allowlist: `GET /containers/json`, `/images/json`,
-  `/version`, `/info`, nothing else; and `owl agent --docker` (the slim agent) talking only to the proxy, never
-  mounting the socket. The Docker socket has no read-only mode (even `:ro` can start a privileged container),
-  so the proxy is the only supported setup. `docker-socket-proxy` was rejected: `CONTAINERS=1` also allows
-  inspect (every container's env = passwords) and logs.
-- **Sent**: container name, image, image ID, state, and only the `com.docker.compose.project`/`service` labels —
-  never other labels (they often hold secrets, e.g. Traefik basic-auth hashes). Identity from the token, as for
-  clusters.
+  `wollomatic/socket-proxy` (pinned by digest) with an exact GET allowlist: `/version`, `/info`,
+  `/containers/json`, `/images/json`, `/events` (versioned paths `/v1.NN/…`), nothing else; and
+  `owl agent --docker` (the slim agent) talking only to the proxy (`DOCKER_HOST=tcp://socket-proxy:2375`) over
+  an `internal: true` network, never mounting the socket; its push goes over a second network. The Docker
+  socket has no read-only mode (even `:ro` can start a privileged container), so the proxy is the only
+  supported setup. `docker-socket-proxy` was rejected: `CONTAINERS=1` also allows inspect (every container's
+  env = passwords) and logs. `.env` holds the token and `DOCKER_SOCKET` (default `/var/run/docker.sock`,
+  rootless works) and `DOCKER_GID` (the socket's group: `stat -c %g`; the proxy runs as `65534:${DOCKER_GID}`,
+  read-only root fs, `cap_drop: ALL`, `no-new-privileges`, memory limit, `-allowfrom=<agent service>`), with a
+  chmod 600 step; `restart: unless-stopped`. Checked 2026-11-29 with socket-proxy 1.13.2: the allowlist regex
+  is anchored and matches the **path only** (query strings like `?all=1` pass), inspect/logs/`_ping`/`..`
+  tricks get 403, other methods 405, and `/events` streams live through it (an event arrives within the second). `socket-proxy` is a built-in catalog
+  component, so Owl says when the proxy needs an upgrade.
+- The Compose file is `deploy/host/compose.yaml` (embedded, served **public** at `GET /api/v1/agent/host-compose` —
+  no secrets, like `agent.yaml`, so `curl -fsSLO` works on a host; agreed 2026-11-29, revisit if a security
+  concern comes up
+  with the configured agent image; `deploy/embed_test.go` pins its security properties). socket-proxy 1.13.2,
+  pinned by the Docker Hub index digest (ghcr.io's index differs only in its attestation manifests; the
+  platform images are identical). 1.14.0 (2026-11-21) only fixes streamed POST bodies — not needed.
+  `DOCKER_HOST` must be `tcp://` (the agent refuses `unix://`: it never uses the socket itself).
+- **No Docker SDK** in the agent (~100 packages: containerd, gRPC, OpenTelemetry): a small stdlib HTTP client
+  with only the fields Owl uses. API version negotiated via `/version` (min of engine and agent); engines below
+  API 1.41 (Docker 20.10) are refused with a clear message.
+- **Event-triggered pushes**: the agent watches `/events` (`type=container`: create, start, stop, die, destroy,
+  rename, update; `type=image`: tag, untag, delete) and pushes the **same full snapshot** after 10 s without
+  events (at most 60 s after the first), at least 60 s between pushes — a crash loop costs ≤ 1 push a minute,
+  a `compose up` of 20 containers one push. Never deltas (full snapshots stay idempotent; a lost push doesn't
+  matter). The 15-minute push stays as heartbeat (stale detection, missed events). A broken stream = polling +
+  reconnect with backoff; the source's status shows "live" or "polling only". Kubernetes: milestone 16.1.
+- **Server-side ingest limit** per source (1 accepted push per 30 s, 429 + `Retry-After`; the agent honours
+  it; a push the server refuses or fails doesn't use up the slot; in memory only), refused pushes of the last
+  hour shown in the source's status — the agent's limit alone doesn't stop a buggy agent
+  or a leaked token.
+- **Token on two machines**: the server stores the first engine ID (`/info` `ID`) a host reports. A different
+  engine's push is **refused (409)** while the known engine pushed within the last hour (`store.EngineTakeover`)
+  and shown in the host's status ("another Docker engine uses this token") — otherwise containers would flap
+  in History. After an hour of silence from the known engine (Docker reinstalled, machine replaced) the new one
+  takes over (history event `engine_replaced`); a token rotation clears the binding. Clusters get the same with
+  the `kube-system` UID in 16.1.
+- **Platform version**: `docker-engine` and the OS (ubuntu, debian, rhel, rocky-linux, almalinux, amazon-linux,
+  alpine; verified endoflife.date slugs) are `source: host` catalog components — policies, scoring, drift,
+  digest unchanged; no Claude summaries for OS components; an OS not on the list is shown, not scored. OS EOL =
+  **standard** support end (no Ubuntu Pro/ESM in use; the action mentions it). The engine is scored **only for
+  upstream builds** (`Platform.Name` = "Docker Engine - Community"): a distro package (Ubuntu `docker.io`) gets
+  backported fixes, so it shows "Docker from <OS> — follows the OS's support"; Docker Desktop / OrbStack are
+  listed, not scored (OrbStack reports "Docker Engine - Community" too, so the check keys on the OS name);
+  Docker running in a container (`OperatingSystem` "… (containerized)", e.g. dind) reports the container's OS,
+  not the machine's — not scored. `catalog.HostVersions` decides; the reason a part isn't scored is shown on
+  the host. Checked against real data 2026-11-29: Docker supports only its newest major (28 EOL since
+  2026-05-13), and the scoring rules for OS components and LTS lines were adjusted — see "Priority" (three
+  rules agreed 2026-11-29). `docker-engine` GitHub releases are `docker-v29.x` tags in moby/moby (since 29.0
+  moby also tags its Go modules), advisories from moby/moby's GitHub advisories.
+- **Scanning**: the scan digest comes from the image's `RepoDigests` (the entry matching the container's image
+  repository), sent as `imageID` like a kubelet image ID; `--platform` from `/info` Architecture (`x86_64` →
+  amd64, `aarch64` → arm64); registry logins, egress checks, acceptances unchanged. Checked 2026-11-29
+  (Docker 29.10 containerd store vs 27.5 classic store): containerd store — container `ImageID` = the index
+  digest, and **locally built images get `RepoDigests` too** (`local-app@sha256:…`); classic store — container
+  `ImageID` = local config digest, locally built images have empty `RepoDigests`. So "built on the host" can't
+  be told on the host in the containerd store: classic = "not scannable — not in a registry" without trying;
+  otherwise the scan decides — manifest unknown → "not in a registry (built on the host?)", and a Docker Hub
+  auth failure for a host image with no Docker Hub login → "not found on Docker Hub — built on the host, or a
+  private repository (add a login)" rather than a plain auth failure. Self-hosted Sentry builds a few
+  `*-self-hosted-local` images, but most of its stack is pulled and shares the release version, so it stays covered.
+  Known limitation (pre-existing, more likely with hosts — review 2026-11-29): a multi-arch index digest is
+  scanned once, for the platform of the first source that runs it; an arm64 host and an amd64 cluster running
+  the same index share that one result. Results are keyed by digest; keying by digest + platform is a scan
+  storage change, left until it matters (most findings are the same on both platforms).
+- **Catalog**: new built-ins `gitlab` (gitlab-ce/ee, tags `19.4.11-ce.0`; endoflife.date `gitlab`; no advisory
+  source — GitLab's advisories live on gitlab.com), `sentry` (sentry, relay, snuba, symbolicator — one CalVer
+  version, released together by getsentry/self-hosted; images on ghcr.io since 2025, Docker Hub kept for older
+  installs; monthly lines → n-1 is strict, noted), `rclone`, `socket-proxy`; more from the Unrecognized list
+  after running on real hosts. Plus the `source: host` components above (8 in all).
+- **Tenants**: as today (managed list, attached to hosts like clusters); the infra hosts use tenant DevOps.
 - **Adding hosts**: UI "Add host" → download the Compose file + a `.env` with the token, `docker compose up -d`;
   or `owl host add <name> --stage … --tenant … --env-file owl-agent.env` (token straight to a file, through the
   existing API-token path for `POST /clusters` with a kind). **Owl never deploys to hosts** and never holds SSH
   keys (that would be root on every host on an internet-facing app — the host version of "no kubeconfigs").
   No Ansible bundle or example for now.
 - **Notifications**: the "new cluster connected" summary becomes "new source connected", saying host or cluster.
-- **Host-only images** (built on the host, never pushed): "not scannable — not in a registry". **Planned, built
-  only if these turn out common** (after milestone 16): an optional Trivy client container in the host's
-  Compose file reads local images through the proxy (+ the read-only image export endpoint) and sends only
-  package lists to Owl, which checks the agent token and forwards to its internal `trivy server` — one DB, the
-  image never leaves the host. Needs a new authenticated endpoint (a security decision).
+- **Dev**: `make hosts-up` — `docker:dind` hosts `hz-sentry` (incl. a locally built image), `aws-sftp`
+  (real rclone), `aws-gitlab` (small image tagged as an old gitlab-ce, created not started), `aws-sftp-staging`
+  (drift), each with proxy + agent; plus the Mac's Docker as a real host (the Owl self-scan). Distro-Docker
+  detection tested with recorded `/version` fixtures.
+- **Build order** (one branch, one review): first prove that socket-proxy streams `/events` and what
+  `ImageID`/`RepoDigests` look like with the containerd image store (Docker 29 default); then wire/store/kind
+  check + ingest limit + engine ID; host agent + Compose file; scoring + catalog; UI + CLI; dev hosts + docs.
+- **Host-only images** (built on the host, never pushed): **planned, built only if these turn out common**: an
+  optional Trivy client container in the host's Compose file reads local images through the proxy (+ the
+  read-only image export endpoint) and sends only package lists to Owl, which checks the agent token and
+  forwards to its internal `trivy server` — one DB, the image never leaves the host. Needs a new authenticated
+  endpoint (a security decision).
+
+### Event-triggered pushes for clusters (milestone 16.1)
+- Same trigger model as hosts: a watch on the workload objects (Deployments, StatefulSets, DaemonSets,
+  CronJobs — not pods: Deployment status already moves during a rollout, pod churn from Jobs/HPA would push
+  constantly), same debounce, rate limit and heartbeat. `watch` is added to the ClusterRole (still read-only);
+  old manifests keep polling until re-applied. Plus the token-on-two-clusters check (`kube-system` UID).
+
+### Software installed without Docker (milestone 17)
+- E.g. strongSwan/swanctl on an IPsec host. Idea: an optional read-only bind mount of `/var/lib/dpkg/status`
+  (rpm later), the agent reports only packages that are catalog components, never the package list. A host
+  without Docker would need a way to run the agent (to be designed).
 
 ## Later (TODO, parked by the user)
 - **Catalog batch 3** (parked 2026-11-20; confirm the list with the user before starting):

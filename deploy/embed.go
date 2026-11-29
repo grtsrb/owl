@@ -10,6 +10,12 @@ import _ "embed"
 //go:embed agent/agent.yaml
 var AgentManifest string
 
-// AgentImagePlaceholder is the image line in AgentManifest that the server replaces with the
+// HostCompose is deploy/host/compose.yaml: the Docker host agent (milestone 16) behind socket-proxy. No
+// token inside: that goes into the .env file next to it (made in the browser).
+//
+//go:embed host/compose.yaml
+var HostCompose string
+
+// AgentImagePlaceholder is the image line in AgentManifest (and HostCompose) that the server replaces with the
 // configured agent image.
 const AgentImagePlaceholder = "image: owl-agent:dev # replace with your registry image"
