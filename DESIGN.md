@@ -755,7 +755,11 @@ image (or the one that does is rejected).
   socket has no read-only mode (even `:ro` can start a privileged container), so the proxy is the only
   supported setup. `docker-socket-proxy` was rejected: `CONTAINERS=1` also allows inspect (every container's
   env = passwords) and logs. `.env` holds the token and `DOCKER_SOCKET` (default `/var/run/docker.sock`,
-  rootless works), with a chmod 600 step; `restart: unless-stopped`. `socket-proxy` is a built-in catalog
+  rootless works) and `DOCKER_GID` (the socket's group: `stat -c %g`; the proxy runs as `65534:${DOCKER_GID}`,
+  read-only root fs, `cap_drop: ALL`, `no-new-privileges`, memory limit, `-allowfrom=<agent service>`), with a
+  chmod 600 step; `restart: unless-stopped`. Checked 2026-11-29 with socket-proxy 1.13.2: the allowlist regex
+  is anchored and matches the **path only** (query strings like `?all=1` pass), inspect/logs/`_ping`/`..`
+  tricks get 403, other methods 405, and `/events` streams live through it (an event arrives within the second). `socket-proxy` is a built-in catalog
   component, so Owl says when the proxy needs an upgrade.
 - **No Docker SDK** in the agent (~100 packages: containerd, gRPC, OpenTelemetry): a small stdlib HTTP client
   with only the fields Owl uses. API version negotiated via `/version` (min of engine and agent); engines below
@@ -780,10 +784,17 @@ image (or the one that does is rejected).
   backported fixes, so it shows "Docker from <OS> — follows the OS's support"; Docker Desktop / OrbStack are
   listed, not scored. If `docker-engine` lines turn out noisy with the supported-line Medium rule, decide with
   the user — don't change the rule quietly.
-- **Scanning**: digest from `RepoDigests`, `--platform` from `/info` Architecture (`x86_64` → amd64,
-  `aarch64` → arm64); registry logins, egress checks, acceptances unchanged. Images built on the host (no
-  RepoDigests): "not scannable — not in a registry". Self-hosted Sentry builds a few `*-self-hosted-local`
-  images, but most of its stack is pulled and shares the release version, so it stays covered.
+- **Scanning**: the scan digest comes from the image's `RepoDigests` (the entry matching the container's image
+  repository), sent as `imageID` like a kubelet image ID; `--platform` from `/info` Architecture (`x86_64` →
+  amd64, `aarch64` → arm64); registry logins, egress checks, acceptances unchanged. Checked 2026-11-29
+  (Docker 29.10 containerd store vs 27.5 classic store): containerd store — container `ImageID` = the index
+  digest, and **locally built images get `RepoDigests` too** (`local-app@sha256:…`); classic store — container
+  `ImageID` = local config digest, locally built images have empty `RepoDigests`. So "built on the host" can't
+  be told on the host in the containerd store: classic = "not scannable — not in a registry" without trying;
+  otherwise the scan decides — manifest unknown → "not in a registry (built on the host?)", and a Docker Hub
+  auth failure for a host image with no Docker Hub login → "not found on Docker Hub — built on the host, or a
+  private repository (add a login)" rather than a plain auth failure. Self-hosted Sentry builds a few
+  `*-self-hosted-local` images, but most of its stack is pulled and shares the release version, so it stays covered.
 - **Catalog**: new built-ins `gitlab` (gitlab-ce/ee), `sentry` (sentry, relay, snuba, symbolicator — one
   version), `rclone`, `socket-proxy`; more from the Unrecognized list after running on real hosts.
 - **Tenants**: as today (managed list, attached to hosts like clusters); the infra hosts use tenant DevOps.
