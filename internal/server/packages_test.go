@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"owl/internal/auth"
@@ -18,6 +20,7 @@ import (
 	"owl/internal/snapshot"
 	"owl/internal/store"
 	"owl/internal/store/sqlite"
+	"owl/internal/upstream"
 )
 
 // pushReply is push that also returns the server's answer.
@@ -53,8 +56,6 @@ func TestHostPackagesWatched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat.ByID("rclone").Packages = []string{"rclone"}
-	cat.ByID("socket-proxy").Packages = []string{"strongswan-swanctl", "rclone"} // stand-in until step 4's entries
 	srv := httptest.NewServer((&Server{Store: db, Catalog: cat, IngestMinGap: -1, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
 	defer srv.Close()
 
@@ -80,8 +81,13 @@ func TestHostPackagesWatched(t *testing.T) {
 	if code != http.StatusAccepted {
 		t.Fatalf("push: %d %v", code, out)
 	}
-	if got := out["watchPackages"]; !reflect.DeepEqual(got, []any{"rclone", "strongswan-swanctl"}) {
-		t.Errorf("watchPackages = %v (sorted, unique)", got)
+	var names []string
+	for _, n := range out["watchPackages"].([]any) {
+		names = append(names, n.(string))
+	}
+	if !slices.IsSorted(names) || !slices.Contains(names, "rclone") || !slices.Contains(names, "strongswan-swanctl") ||
+		!slices.Contains(names, "openssh-server") || len(slices.Compact(slices.Clone(names))) != len(names) {
+		t.Errorf("watchPackages = %v (the catalog's packages, sorted, unique)", names)
 	}
 	c, err := db.GetCluster(ctx, "hz-vpn")
 	if err != nil {
@@ -98,5 +104,62 @@ func TestHostPackagesWatched(t *testing.T) {
 	code, out = pushReply(t, csrv.URL, ctoken, snap("v1.33.6+k3s1", map[string]string{"web": "nginx:1.27.3"}))
 	if _, has := out["watchPackages"]; code != http.StatusAccepted || has {
 		t.Errorf("cluster reply: %d %v", code, out)
+	}
+}
+
+// End to end: an Ubuntu host reports openssh-server; the report scores it by Ubuntu's fixes for 24.04
+// (Critical, "Update with apt") and the component's other data (GitHub lines, target) plays no part.
+func TestHostPackagesReport(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	addTestUsers(t, db)
+	cat, err := catalog.Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Store: db, Catalog: cat, IngestMinGap: -1, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Upstream: &upstream.Client{}}
+	s.upstream = map[string]*upstream.Info{"openssh": {ComponentID: "openssh", AdvisorySource: "ubuntu", UbuntuFetched: true,
+		Ubuntu: []upstream.UbuntuAdvisory{{ID: "UBUNTU-CVE-2024-6387", CVE: "CVE-2024-6387", Severity: "high",
+			URL: "https://ubuntu.com/security/CVE-2024-6387", Releases: map[string][]upstream.UbuntuRange{
+				"Ubuntu:24.04:LTS": {{Introduced: "0", Fixed: "1:9.6p1-3ubuntu13.3"}},
+				"Ubuntu:22.04:LTS": {{Introduced: "0", Fixed: "1:8.9p1-3ubuntu0.10"}}}}}}}
+	if err := s.ReloadCatalog(ctx); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	h, _ := db.CreateSource(ctx, store.NewSource{Name: "hz-vpn", Kind: store.KindHost, Stage: store.StageLive, Tenant: "DevOps"})
+	token, hash, prefix := auth.NewToken()
+	_ = db.AddToken(ctx, h.ID, hash, prefix)
+
+	sn := hostSnap("engine-a", nil)
+	sn.Host.PackageDB = "dpkg"
+	sn.Host.Packages = []snapshot.Package{{Name: "openssh-server", Source: "openssh", Version: "1:9.6p1-3ubuntu13.2"}}
+	if code, out := pushReply(t, srv.URL, token, sn); code != http.StatusAccepted {
+		t.Fatalf("push: %d %v", code, out)
+	}
+	code, rep := call(t, "GET", srv.URL+"/api/v1/report", "", false)
+	if code != http.StatusOK {
+		t.Fatalf("report: %d", code)
+	}
+	var ssh map[string]any
+	for _, c := range rep["components"].([]any) {
+		if c := c.(map[string]any); c["id"] == "openssh" {
+			ssh = c
+		}
+	}
+	if ssh == nil {
+		t.Fatalf("openssh not in the report: %v", rep["components"])
+	}
+	in := ssh["instances"].([]any)[0].(map[string]any)
+	act := in["action"].(map[string]any)
+	if ssh["level"] != "critical" || in["kind"] != "package" || in["namespace"] != "apt" || in["packageBuild"] != "ubuntu" ||
+		in["distro"] != "Ubuntu:24.04:LTS" || in["version"] != "1:9.6p1-3ubuntu13.2" || act["kind"] != "apt" ||
+		!strings.Contains(act["why"].(string), "1:9.6p1-3ubuntu13.3") {
+		t.Errorf("openssh: level=%v instance=%v", ssh["level"], in)
 	}
 }

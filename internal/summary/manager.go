@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"owl/internal/catalog"
+	"owl/internal/inventory"
 	"owl/internal/policy"
 	"owl/internal/report"
 	"owl/internal/store"
@@ -269,6 +270,9 @@ func (m *Manager) Refresh(ctx context.Context) error {
 		for _, in := range c.Instances {
 			if in.Status != string(catalog.StatusIdentified) || in.Version == "" {
 				continue // unpinned, in-house, …: no exact starting version
+			}
+			if in.PackageBuild == inventory.BuildUbuntu {
+				continue // Ubuntu's build: Ubuntu's numbering, no upstream jump to summarise (milestone 17)
 			}
 			fv, ok := catalog.ParseVersion(in.Version, "")
 			if !ok || fv.Compare(tv) >= 0 {

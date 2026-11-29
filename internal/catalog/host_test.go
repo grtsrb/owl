@@ -81,3 +81,21 @@ func TestHostImages(t *testing.T) {
 		}
 	}
 }
+
+func TestUbuntuEcosystem(t *testing.T) {
+	for _, c := range []struct{ os, ver, want string }{
+		{"Ubuntu 24.04.1 LTS", "24.04", "Ubuntu:24.04:LTS"},
+		{"Ubuntu 22.04.5 LTS", "22.04", "Ubuntu:22.04:LTS"},
+		{"Ubuntu 25.10", "25.10", "Ubuntu:25.10"},
+		{"Ubuntu 25.04", "25.04", "Ubuntu:25.04"}, // odd year: interim
+		{"Ubuntu 26.10", "26.10", "Ubuntu:26.10"}, // October: interim
+		{"Debian GNU/Linux 12 (bookworm)", "12", ""},
+		{"Ubuntu 24.04.1 LTS", "24.4", ""},
+		{"Ubuntu 24.04.1 LTS", "", ""},
+		{"Docker Desktop", "24.04", ""},
+	} {
+		if got := UbuntuEcosystem(c.os, c.ver); got != c.want {
+			t.Errorf("UbuntuEcosystem(%q, %q) = %q, want %q", c.os, c.ver, got, c.want)
+		}
+	}
+}

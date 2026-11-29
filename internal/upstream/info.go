@@ -39,10 +39,14 @@ type Info struct {
 	// AdvisorySource says where per-version vulnerability data comes from: "osv", "github-repo", or
 	// "" when there is none — including repos that publish no GitHub advisories at all (postgres,
 	// nginx, haproxy). The UI must say "no advisory data", never "no vulnerabilities".
-	AdvisorySource string    `json:"advisorySource"`
-	FetchedAt      time.Time `json:"fetchedAt"`
-	Stale          bool      `json:"stale,omitempty"`
-	Errors         []string  `json:"errors,omitempty"`
+	AdvisorySource string `json:"advisorySource"`
+	// Ubuntu: Ubuntu's security data for the component's Ubuntu source package (catalog `ubuntu`,
+	// milestone 17); UbuntuFetched = it was fetched (an empty list then really means "no CVEs").
+	Ubuntu        []UbuntuAdvisory `json:"ubuntu,omitempty"`
+	UbuntuFetched bool             `json:"ubuntuFetched,omitempty"`
+	FetchedAt     time.Time        `json:"fetchedAt"`
+	Stale         bool             `json:"stale,omitempty"`
+	Errors        []string         `json:"errors,omitempty"`
 }
 
 type Client struct {
@@ -76,6 +80,17 @@ func (c *Client) Refresh(ctx context.Context, comp *catalog.Component) *Info {
 		}
 	}
 	c.advisories(ctx, comp, info, fail)
+	if comp.Ubuntu != "" {
+		if advs, stale, err := c.ubuntuAdvisories(ctx, comp.Ubuntu); err != nil {
+			fail("osv ubuntu", err)
+		} else {
+			info.Ubuntu, info.UbuntuFetched = advs, true
+			info.Stale = info.Stale || stale
+			if info.AdvisorySource == "" && len(comp.Images) == 0 && comp.GitHub == "" {
+				info.AdvisorySource = "ubuntu" // only Ubuntu's packages: this is all the advisory data there is
+			}
+		}
+	}
 	for _, l := range info.Lines {
 		if l.LatestDate != nil && (info.LastReleaseAt == nil || l.LatestDate.After(*info.LastReleaseAt)) {
 			info.LastReleaseAt = l.LatestDate
@@ -342,6 +357,39 @@ func (c *Client) osvAll(ctx context.Context, pkg *catalog.OSVPackage) ([]Advisor
 			} `json:"ranges"`
 		} `json:"affected"`
 	}
+	body, stale, err := c.osvQuery(ctx, pkg.Ecosystem, pkg.Name)
+	if err != nil {
+		return nil, false, err
+	}
+	var vulns []osvVuln
+	if err := json.Unmarshal(body, &vulns); err != nil {
+		return nil, stale, err
+	}
+
+	var out []Advisory
+	for _, v := range vulns {
+		a := Advisory{ID: v.ID, Aliases: v.Aliases, Summary: v.Summary, Severity: strings.ToLower(v.Database.Severity),
+			URL: "https://osv.dev/vulnerability/" + v.ID, Source: "osv"}
+		for _, af := range v.Affected {
+			if af.Package.Name != pkg.Name {
+				continue
+			}
+			for _, rg := range af.Ranges {
+				if rg.Type == "SEMVER" || rg.Type == "ECOSYSTEM" {
+					a.Ranges = append(a.Ranges, eventsToRanges(rg.Events)...)
+				}
+			}
+		}
+		if len(a.Ranges) > 0 {
+			out = append(out, a)
+		}
+	}
+	return dedupeOSV(out), stale, nil
+}
+
+// osvQuery returns every OSV record for a package as one JSON array (all pages).
+func (c *Client) osvQuery(ctx context.Context, ecosystem, name string) ([]byte, bool, error) {
+	pkg := catalog.OSVPackage{Ecosystem: ecosystem, Name: name}
 	// All pages are fetched together and cached as ONE entry, so a page can never be mixed with pages
 	// (or page tokens) from another point in time.
 	res, err := c.F.cached(ctx, "osv-all:"+pkg.Ecosystem+":"+pkg.Name, c.F.TTL,
@@ -376,31 +424,7 @@ func (c *Client) osvAll(ctx context.Context, pkg *catalog.OSVPackage) ([]Advisor
 	if err != nil {
 		return nil, false, err
 	}
-	stale := res.Stale
-	var vulns []osvVuln
-	if err := json.Unmarshal(res.Body, &vulns); err != nil {
-		return nil, stale, err
-	}
-
-	var out []Advisory
-	for _, v := range vulns {
-		a := Advisory{ID: v.ID, Aliases: v.Aliases, Summary: v.Summary, Severity: strings.ToLower(v.Database.Severity),
-			URL: "https://osv.dev/vulnerability/" + v.ID, Source: "osv"}
-		for _, af := range v.Affected {
-			if af.Package.Name != pkg.Name {
-				continue
-			}
-			for _, rg := range af.Ranges {
-				if rg.Type == "SEMVER" || rg.Type == "ECOSYSTEM" {
-					a.Ranges = append(a.Ranges, eventsToRanges(rg.Events)...)
-				}
-			}
-		}
-		if len(a.Ranges) > 0 {
-			out = append(out, a)
-		}
-	}
-	return dedupeOSV(out), stale, nil
+	return res.Body, res.Stale, nil
 }
 
 // eventsToRanges converts OSV events (introduced/fixed/last_affected, in order) into GitHub-style

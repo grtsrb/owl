@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"owl/internal/catalog"
+	"owl/internal/dpkg"
 	"owl/internal/inventory"
 	"owl/internal/policy"
 	"owl/internal/upstream"
@@ -26,6 +27,7 @@ const (
 	ActionUpdate  ActionKind = "update"  // component level: bring every instance to the target
 	ActionPlan    ActionKind = "plan"    // on the newest patch of a line upstream still supports: plan the move
 	ActionRollout ActionKind = "rollout" // the template is fine, the pods don't run it (yet)
+	ActionApt     ActionKind = "apt"     // Ubuntu's package: take Ubuntu's security update (milestone 17)
 )
 
 // Action is the recommended next step as one sentence: Text says what ("Upgrade to 1.14.7"), Why the
@@ -45,6 +47,9 @@ type Action struct {
 // template itself needs nothing, the step is finishing the rollout; otherwise the template's step stays
 // (it fixes both once rolled out) and says the pods still run the old version.
 func ActionFor(in inventory.Instance, sc Score, target *policy.Target, info *upstream.Info) Action {
+	if in.PackageBuild == inventory.BuildUbuntu {
+		return aptAction(in, sc)
+	}
 	tmpl := sc
 	if sc.StillRunning != "" {
 		tmpl.Level = sc.TemplateLevel // the template's step follows from the template's own level
@@ -68,6 +73,40 @@ func ActionFor(in inventory.Instance, sc Score, target *policy.Target, info *ups
 		a.Why = strings.TrimPrefix(a.Why+"; "+why, "; ")
 	}
 	return a
+}
+
+// aptAction: what to do about Ubuntu's build of a package — Ubuntu's security update, or nothing. The
+// version to reach is the newest fix among the advisories that count; the service must be restarted
+// (Owl sees what's installed, not what runs).
+func aptAction(in inventory.Instance, sc Score) Action {
+	switch sc.Level {
+	case LevelUnknown:
+		return Action{ActionCheck, "Check manually", firstReason(sc, LevelUnknown), ""}
+	case LevelOK:
+		return Action{ActionNone, "Up to date", "has Ubuntu's security fixes", ""}
+	}
+	to := ""
+	var fixes []string
+	for _, m := range sc.Advisories {
+		if to == "" || dpkg.Compare(m.RelevantFix, to) > 0 {
+			to = m.RelevantFix
+		}
+		fixes = append(fixes, advisoryLabel(m.Advisory)+" ("+m.Severity+")")
+	}
+	why := "fixes " + strings.Join(firstN(fixes, 3), ", ")
+	if len(fixes) > 3 {
+		why += fmt.Sprintf(" and %d more", len(fixes)-3)
+	}
+	why += ", in " + to + " — then restart the service"
+	pkgs := strings.ReplaceAll(in.Workload, ",", "")
+	return Action{ActionApt, "Update with apt: apt install --only-upgrade " + pkgs, why, to}
+}
+
+func firstN(s []string, n int) []string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }
 
 // rolloutWhy: which older version the pods still run and why it matters, and what to look at.
@@ -364,6 +403,9 @@ func ComponentAction(insts []ScoredInstance, target *policy.Target) Action {
 			return Action{ActionUpgrade, bundledText(bundled, ""), worst.Action.Why, ""}
 		}
 		return Action{ActionPatch, "Patch each to the newest of its line", worst.Action.Why, ""}
+	case needs[ActionApt]:
+		// Ubuntu's packages need their security update (on some hosts).
+		return Action{ActionApt, "Update with apt (Ubuntu security update)", worst.Action.Why, ""}
 	case needs[ActionRollout]:
 		// Only rollouts left to do now: the template versions are fine.
 		var texts []string

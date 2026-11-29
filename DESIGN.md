@@ -945,6 +945,20 @@ image (or the one that does is rejected).
   anyway), no Claude summaries (no upstream notes for a jump within Ubuntu's numbering). Checked 2026-11-29:
   OSV has 25 strongSwan / 46 OpenSSH entries for 24.04, fixed versions in Ubuntu's numbering
   (regreSSHion CVE-2024-6387: Ubuntu `high`, fixed in `1:9.6p1-3ubuntu13.3`).
+- **Built (step 4, 2026-11-29)**: catalog fields `packages:` + `ubuntu: <source package>` (Ubuntu builds it); a
+  component may be package-only (strongswan, openssh); a package belongs to one component; packages need `ubuntu`
+  or `github`. New built-ins `strongswan`, `openssh` (Ubuntu builds), `openziti` (router/controller/CLI images +
+  packages, openziti/ziti), `ziti-edge-tunnel` (openziti/ziti-tunnel-sdk-c); `rclone` gets its package. Build
+  decision (`inventory.HostPackages`, table-tested): a Debian revision on a component Ubuntu builds = Ubuntu build;
+  no revision + GitHub = vendor build; no revision, no GitHub = Ubuntu native. Several packages of one component =
+  one instance at the **lowest** version (a half-done upgrade counts as the older); a host that isn't Ubuntu, or a
+  package from another source package, is shown as Unknown with the reason (never "pin a version"). Ubuntu data:
+  **one OSV query per source package** for the whole `Ubuntu` ecosystem (every release), matched per host release
+  locally (`upstream.UbuntuAdvisoriesFor`, recorded fixtures for regreSSHion + strongSwan). Action kind `apt`
+  ("Update with apt: apt install --only-upgrade …", why = fixes + newest fixed version + "then restart the
+  service"). Packages never in drift or summaries. `make catalog-check` knows Ubuntu-only components. Live check
+  2026-11-29: today's 24.04 versions (openssh 13.20, strongswan 24.04.5, rclone 0.24.04.6) match **0** fixed
+  advisories; older ones match 33 / 20 / 3 (regreSSHion high among them).
 - **Scoring a vendor build** (OpenZiti, rclone.org `.deb`): exactly like the component's image — GitHub
   releases / advisories, lines, policies, summaries — with the version from the package.
 - **Known limitation**: Owl sees what's **installed**, not what runs — after an upgrade the old sshd runs

@@ -3,6 +3,7 @@ package catalog
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -11,6 +12,8 @@ import (
 	"strings"
 
 	"sigs.k8s.io/yaml"
+
+	"owl/internal/dpkg"
 )
 
 //go:embed catalog.yaml
@@ -45,6 +48,10 @@ type Component struct {
 	// Packages (milestone 17): installed dpkg package names that are this component on a Docker host
 	// (strongswan, strongswan-swanctl, charon-systemd). Agents report only names some component lists.
 	Packages []string `json:"packages,omitempty"`
+	// Ubuntu: the component's source package in Ubuntu (openssh for openssh-server) — set when Ubuntu
+	// itself builds it: those packages are scored by Ubuntu's security fixes (OSV), not upstream releases.
+	// Empty = only vendor .debs exist (OpenZiti), scored like the component's images.
+	Ubuntu string `json:"ubuntu,omitempty"`
 	// Custom: added in the UI (stored in the database), not part of the built-in catalog.
 	Custom bool `json:"custom,omitempty"`
 
@@ -56,6 +63,33 @@ type Component struct {
 type OSVPackage struct {
 	Ecosystem string `json:"ecosystem"`
 	Name      string `json:"name"`
+}
+
+// checkPackages: valid Debian names (they go to agents), a package belongs to one component only, and
+// a package-only component without Ubuntu builds needs GitHub (vendor builds are scored by its releases).
+func checkPackages(comp *Component) error {
+	for _, p := range comp.Packages {
+		if !dpkg.ValidName(p) {
+			return fmt.Errorf("package %q is not a valid Debian package name", p)
+		}
+	}
+	if comp.Ubuntu != "" && (len(comp.Packages) == 0 || !dpkg.ValidName(comp.Ubuntu)) {
+		return fmt.Errorf("ubuntu %q needs packages and a valid source package name", comp.Ubuntu)
+	}
+	if len(comp.Packages) > 0 && comp.Ubuntu == "" && comp.GitHub == "" {
+		return errors.New("packages need ubuntu (Ubuntu builds them) or github (vendor builds)")
+	}
+	return nil
+}
+
+// ByPackage returns the component that lists the installed package name, or nil.
+func (c *Catalog) ByPackage(name string) *Component {
+	for i := range c.Components {
+		if slices.Contains(c.Components[i].Packages, name) {
+			return &c.Components[i]
+		}
+	}
+	return nil
 }
 
 // WatchedPackages is every package name some component lists, sorted and unique: what host agents report.
@@ -104,8 +138,12 @@ func Builtin() (*Catalog, error) {
 	for i := range c.Components {
 		comp := &c.Components[i]
 		fromSource := comp.Source == "cluster" || comp.Source == "host"
-		if comp.ID == "" || seen[comp.ID] || (len(comp.Images) == 0) != fromSource || comp.Source != "" && !fromSource {
+		matched := len(comp.Images) > 0 || len(comp.Packages) > 0 // by image or by apt package (milestone 17)
+		if comp.ID == "" || seen[comp.ID] || matched == fromSource || comp.Source != "" && !fromSource {
 			return nil, fmt.Errorf("builtin catalog: invalid or duplicate component %q", comp.ID)
+		}
+		if err := checkPackages(comp); err != nil {
+			return nil, fmt.Errorf("builtin catalog: %s: %w", comp.ID, err)
 		}
 		seen[comp.ID] = true
 		if comp.ReleaseNotes != "" && !slices.Contains(ReleaseNoteSources, comp.ReleaseNotes) {
@@ -121,6 +159,15 @@ func Builtin() (*Catalog, error) {
 		}
 		if err := comp.prepare(); err != nil {
 			return nil, fmt.Errorf("builtin catalog: %s: %w", comp.ID, err)
+		}
+	}
+	owner := map[string]string{}
+	for _, comp := range c.Components {
+		for _, p := range comp.Packages {
+			if o, dup := owner[p]; dup {
+				return nil, fmt.Errorf("builtin catalog: package %s is listed by both %s and %s", p, o, comp.ID)
+			}
+			owner[p] = comp.ID
 		}
 	}
 	for _, comp := range c.Components { // a distribution or another built-in component
