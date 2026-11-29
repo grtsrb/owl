@@ -783,7 +783,9 @@ image (or the one that does is rejected).
   is anchored and matches the **path only** (query strings like `?all=1` pass), inspect/logs/`_ping`/`..`
   tricks get 403, other methods 405, and `/events` streams live through it (an event arrives within the second). `socket-proxy` is a built-in catalog
   component, so Owl says when the proxy needs an upgrade.
-- The Compose file is `deploy/host/compose.yaml` (embedded, served signed-in at `GET /api/v1/agent/host-compose`
+- The Compose file is `deploy/host/compose.yaml` (embedded, served **public** at `GET /api/v1/agent/host-compose` —
+  no secrets, like `agent.yaml`, so `curl -fsSLO` works on a host; agreed 2026-11-29, revisit if a security
+  concern comes up
   with the configured agent image; `deploy/embed_test.go` pins its security properties). socket-proxy 1.13.2,
   pinned by the Docker Hub index digest (ghcr.io's index differs only in its attestation manifests; the
   platform images are identical). 1.14.0 (2026-11-21) only fixes streamed POST bodies — not needed.

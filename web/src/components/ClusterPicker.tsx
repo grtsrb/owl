@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Cluster } from "../api";
-import { Icon } from "../icons";
+import { Icon, SourceIcon } from "../icons";
 import { useClusterSelection } from "../model";
 
 const SEARCH_FROM = 9; // clusters: show the filter box from this many
@@ -98,7 +98,7 @@ export function ClusterPicker({ clusters }: { clusters: Cluster[] }) {
                       return (
                         <label key={name} className={`pick-row${last ? " last" : ""}`} title={last ? "At least one cluster stays selected" : undefined}>
                           <input type="checkbox" checked={on} disabled={last} onChange={() => sel.toggle(name)} />
-                          <span className="pick-name">{name}</span>
+                          <span className="pick-name"><SourceIcon kind={c.kind} />{name}</span>
                           {tenants.length > 1 && <span className="pick-tenant">{c.tenant}</span>}
                         </label>
                       );

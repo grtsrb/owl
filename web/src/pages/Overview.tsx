@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, LEVELS, type Cluster, type ComponentReport, type Level, type ScoredInstance } from "../api";
+import { api, LEVELS, platformVersion, type Cluster, type ComponentReport, type Level, type ScoredInstance } from "../api";
+import { SourceIcon } from "../icons";
 import { useAppData, useReporting } from "../App";
 import ComponentPanel from "../components/ComponentPanel";
 import LevelHelp from "../components/LevelHelp";
@@ -256,25 +257,48 @@ export function clusterCounts(components: ComponentReport[], cluster: string) {
   return levelCounts(levels);
 }
 
-/** The cluster's Kubernetes status, from the scored "kubernetes" component. */
-export function k8sStatus(components: ComponentReport[], cluster: string) {
-  const k = components.find((c) => c.id === "kubernetes")?.instances.find((i) => i.cluster === cluster);
-  if (!k) return null;
-  const eol = k.action.why.split("; ").find((p) => p.includes(" is EOL"));
-  return { level: k.score.level, text: k.action.kind === "none" ? "up to date" : eol ?? k.action.text };
+/** A platform component's status in one cluster or host (Kubernetes, Docker Engine, the host's OS). */
+function statusOf(components: ComponentReport[], cluster: string, match: (id: string) => boolean) {
+  for (const c of components) {
+    if (!match(c.id)) continue;
+    const k = c.instances.find((i) => i.cluster === cluster && !i.workload);
+    if (!k) continue;
+    const eol = k.action.why.split("; ").find((p) => p.includes(" is EOL"));
+    return { name: c.name, version: k.version ?? "", image: k.image, level: k.score.level,
+      text: k.action.kind === "none" ? "up to date" : eol ?? k.action.text };
+  }
+  return null;
+}
+
+/** The cluster's Kubernetes status, or a Docker host's engine status. */
+export function k8sStatus(components: ComponentReport[], cluster: string, kind: Cluster["kind"] = "cluster") {
+  return statusOf(components, cluster, (id) => id === (kind === "host" ? "docker-engine" : "kubernetes"));
+}
+
+/** A Docker host's OS status (the platform component that isn't the engine). */
+export function hostOSStatus(components: ComponentReport[], cluster: string) {
+  return statusOf(components, cluster, (id) => id !== "docker-engine" && id !== "kubernetes" && id !== "rke2" && id !== "k3s");
+}
+
+/** Cluster: the Kubernetes version. Host: "Docker 29.10.1". */
+export function PlatformLine({ cl, components }: { cl: Cluster; components: ComponentReport[] }) {
+  const st = k8sStatus(components, cl.name, cl.kind);
+  return (
+    <span className="row small" style={{ gap: 6 }}>
+      <span className="mono">{platformVersion(cl) || "—"}</span>
+      {st ? <span className={`badge lvl-${st.level}`}>{st.text}</span>
+        : cl.kind === "host" && cl.host?.engineNote && <span className="subtle" style={{ margin: 0 }} title={cl.host.engineNote}>not scored</span>}
+    </span>
+  );
 }
 
 function MiniCard({ cl, components }: { cl: Cluster; components: ComponentReport[] }) {
   const counts = clusterCounts(components, cl.name);
-  const k8s = k8sStatus(components, cl.name);
   return (
     <Link to={`/clusters/${encodeURIComponent(cl.name)}`} className="cc">
-      <span className="cc-top"><b>{cl.name}</b><span className="stage-inline">{cl.stage}</span></span>
+      <span className="cc-top"><b><SourceIcon kind={cl.kind} />{cl.name}</b><span className="stage-inline">{cl.stage}</span></span>
       <span className="subtle" style={{ margin: 0 }}>{cl.tenant} · reported {ago(cl.lastSeenAt)}</span>
-      <span className="row small" style={{ gap: 6 }}>
-        <span className="mono">{cl.kubernetesVersion || "—"}</span>
-        {k8s && <span className={`badge lvl-${k8s.level}`}>{k8s.text}</span>}
-      </span>
+      <PlatformLine cl={cl} components={components} />
       <LevelBar counts={counts} thin />
       <CountBadges counts={counts} />
     </Link>

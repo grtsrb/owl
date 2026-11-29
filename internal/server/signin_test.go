@@ -130,7 +130,7 @@ func TestSignInRequiredForAPI(t *testing.T) {
 			t.Errorf("GET %s without sign-in: %d", p, code)
 		}
 	}
-	for _, p := range []string{"/api/v1/auth/config", "/api/v1/agent/manifest", "/healthz", "/", "/login"} {
+	for _, p := range []string{"/api/v1/auth/config", "/api/v1/agent/manifest", "/api/v1/agent/host-compose", "/healthz", "/", "/login"} {
 		if code, _ := doJSON(t, anon, "GET", e.srv.URL+p, ""); code != 200 && !(code == 404 && (p == "/" || p == "/login")) {
 			t.Errorf("GET %s must stay public: %d", p, code)
 		}

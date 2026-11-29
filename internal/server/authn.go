@@ -53,12 +53,15 @@ func sessionFrom(r *http.Request) *store.Session {
 var publicAPI = map[string]bool{
 	snapshot.IngestPath:      true, // agents: per-cluster bearer token
 	"/api/v1/agent/manifest": true, // no secrets; `kubectl apply -f <url>` stays convenient
-	"/api/v1/auth/config":    true,
-	"/api/v1/auth/login":     true,
-	"/api/v1/auth/logout":    true,
-	"/api/v1/auth/token":     true,
-	"/api/v1/auth/accept":    true,
-	"/api/v1/auth/forgot":    true,
+	// The Docker host agent's Compose file (milestone 16): no secrets either (the token is in .env, made in
+	// the browser or by `owl host add`), so `curl -fsSLO <url>` works on a host. Agreed 2026-11-29.
+	"/api/v1/agent/host-compose": true,
+	"/api/v1/auth/config":        true,
+	"/api/v1/auth/login":         true,
+	"/api/v1/auth/logout":        true,
+	"/api/v1/auth/token":         true,
+	"/api/v1/auth/accept":        true,
+	"/api/v1/auth/forgot":        true,
 }
 
 // loopbackHost: requests to these hosts are local development, where the session cookie can't be

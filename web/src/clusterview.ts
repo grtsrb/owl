@@ -7,6 +7,7 @@ export interface Flag { text: string; tone: string; title: string }
 /** Every flag with its plain-language meaning (tooltip and the legend under the table). */
 export const FLAG = {
   unpinned: { text: "unpinned", tone: "warn", title: "The tag (e.g. :latest or :16) doesn't say which version runs, so it can't be checked. Pin an exact version." },
+  stopped: { text: "stopped", tone: "", title: "No running container: it's still on the host and would run again with docker start / compose up, so it's checked like any other." },
   scaled0: { text: "scaled to 0", tone: "", title: "0 replicas: nothing runs right now, but the image is still deployed and would start if scaled up, so it's checked like any other." },
   rollout: { text: "rollout in progress", tone: "warn", title: "Pods run more than one image version: an update is half-way (or stuck). The level counts the older version too." },
   notRolledOut: { text: "not rolled out", tone: "warn", title: "No pod runs the image in the workload's configuration yet (OnDelete update strategy, or a paused or stuck rollout). The version shown is the configured one; the level counts what the pods actually run." },
@@ -40,11 +41,14 @@ export function workloadsFor(cluster: string, report: Report, inv: Inventory): W
   });
   for (const c of report.components) {
     for (const i of c.instances) {
-      if (i.cluster !== cluster || !i.namespace) continue; // cluster-version components live in the header
+      // Platform versions (Kubernetes, Docker Engine, the host's OS) have no workload: they live in the header.
+      // (Not !namespace: a host's container without Compose has no namespace but is a workload.)
+      if (i.cluster !== cluster || !i.workload) continue;
       const flags: Flag[] = [];
       if (i.status === "unpinned") flags.push({ ...FLAG.unpinned, title: `${FLAG.unpinned.title} (${i.reason})` });
       if (i.override === "map") flags.push({ ...FLAG.mapped, title: `You mapped ${i.repository} to ${c.name}.` });
-      if (i.desiredReplicas === 0 && i.kind !== "CronJob" && i.kind !== "Job") flags.push(FLAG.scaled0);
+      if (i.desiredReplicas === 0 && (i.kind === "compose" || i.kind === "container")) flags.push(FLAG.stopped);
+      else if (i.desiredReplicas === 0 && i.kind !== "CronJob" && i.kind !== "Job") flags.push(FLAG.scaled0);
       const runs = runningText(i);
       if (i.notRolledOut) flags.push({ ...FLAG.notRolledOut, title: `${FLAG.notRolledOut.title}\n${runs}` });
       else if ((i.running?.length ?? 0) > 1) flags.push({ ...FLAG.rollout, title: `${FLAG.rollout.title}\n${runs}` });

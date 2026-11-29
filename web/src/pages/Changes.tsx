@@ -10,6 +10,9 @@ const typeLabel: Record<string, [string, string]> = {
   added: ["added", "ok"],
   removed: ["removed", "warn"],
   kubernetes_version_changed: ["kubernetes", "info"],
+  engine_version_changed: ["docker engine", "info"],
+  os_changed: ["os", "info"],
+  engine_replaced: ["new docker engine", "warn"],
   first_snapshot: ["first report", "neutral"],
 };
 
@@ -26,7 +29,7 @@ export default function Changes() {
       <div className="page-head">
         <div>
           <h1>Changes<DocHelp to={DOC_HELP.changes} label="change history" /></h1>
-          <p className="muted">Image and Kubernetes version changes reported by the agents (template changes only), for the clusters selected above.</p>
+          <p className="muted">Image, Kubernetes, Docker Engine and OS version changes reported by the agents (template changes only), for the clusters and hosts selected above.</p>
         </div>
       </div>
       <Card>
@@ -34,7 +37,7 @@ export default function Changes() {
           shown.length === 0 ? <Empty>No changes recorded yet.</Empty> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>When</th><th>Cluster</th><th>Type</th><th>Workload</th><th>Change</th></tr></thead>
+                <thead><tr><th>When</th><th>Where</th><th>Type</th><th>Workload</th><th>Change</th></tr></thead>
                 <tbody>{shown.map((c) => <Row key={c.id} c={c} />)}</tbody>
               </table>
             </div>
@@ -51,7 +54,7 @@ function Row({ c }: { c: Change }) {
       <td title={c.at}>{ago(c.at)}</td>
       <td>{c.cluster}</td>
       <td><Tag tone={tone}>{label}</Tag></td>
-      <td>{c.workload ? <>{c.namespace}/{c.workload}<div className="subtle">{c.kind} · {c.container}</div></> : "—"}</td>
+      <td>{c.workload ? <>{c.namespace ? c.namespace + "/" : ""}{c.workload}<div className="subtle">{c.kind} · {c.container}</div></> : "—"}</td>
       <td className="mono">
         {c.oldValue && <span className="old">{c.oldValue}</span>}
         {c.oldValue && c.newValue && " → "}
