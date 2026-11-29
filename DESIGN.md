@@ -982,9 +982,16 @@ image (or the one that does is rejected).
 - **UI / History**: a package is a workload of kind `package`, Project column "apt", image column
   `strongswan 5.9.13-2ubuntu4.24.04.5`; History records version changes. No Trivy scan (not an image). No
   stage comparison (different machines with different jobs) — each host scored on its own, like engine/OS.
-- **Dev**: `make hosts-up` gives `aws-sftp` and a new `hz-vpn` host a dpkg directory taken from a real
-  `ubuntu:24.04` container with strongSwan + openssh-server installed, `status` edited to older versions.
-  Unit tests use recorded OSV answers.
+- **Dev** (built differently than first planned, 2026-11-29): the dind hosts run Alpine, so an Ubuntu `status`
+  file there could only show "not scored". Instead `make hosts-up` adds **`hz-vpn`: Docker inside Ubuntu 24.04**
+  (`dev/ubuntu-host.Dockerfile`, cgroup-v2 nesting fix like docker:dind's entrypoint) whose own `/var/lib/dpkg` is
+  real — strongSwan and OpenSSH installed from the **release pocket** (24.04's original versions: OpenSSH before
+  the regreSSHion fix → Critical) plus rclone.org's 1.68.2 `.deb` (vendor build); normal sources restored, so
+  `apt install --only-upgrade openssh-server` inside it is a live demo (pushed ~40 s later, History
+  `package_changed`). OrbStack (dev-mac) accepts the default mount and reports no packages. Unit tests use
+  recorded OSV answers. Found in the live check: the agent reused a keep-alive connection exactly when Owl's
+  server (60 s ReadTimeout = idle timeout) closed it — every 60 s follow-up push failed once with EOF → agent
+  `IdleConnTimeout` 30 s; `info.Lines` was null for package-only components → component page crash → always `[]`.
 - **Verified 2026-11-29** (step 1, Ubuntu 24.04 containers): OpenZiti's repo has `openziti` (CLI),
   `openziti-router`, `openziti-controller` (2.0.8, suite `debian`) and `ziti-edge-tunnel` (1.20.0, suite
   `jammy` — the tunneler's repo line differs), versions **without** a Debian revision; rclone.org's `.deb` =
