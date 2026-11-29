@@ -847,8 +847,13 @@ image (or the one that does is rejected).
   are usually one setup at different stages, so "runs in live, not in staging" can mean a forgotten deploy —
   but each Docker host has its own job, so "GitLab not running in aws-sftp" was noise (8 of 13 notes in dev).
   Hosts never count as missing, and a component that runs on hosts only gets no only_in note. Version drift
-  between hosts (staging → live, e.g. the two SFTP hosts) stays. Lost on purpose: a host losing a service
-  gets no note (its History shows the change).
+  between hosts stays (below). Lost on purpose: a host losing a service gets no note (its History shows it).
+- **Stage comparison for hosts** (agreed 2026-11-29): most host software runs in one stage only, and where the
+  same image runs in two stages it's often a coincidence (nginx inside Sentry vs. nginx on another host → a
+  meaningless "not yet in live" or a false anomaly). So a host is compared only with hosts running the same
+  Compose project + service (namespace + workload: `sftp`/`rclone` on aws-sftp-staging and aws-sftp), never
+  with clusters; engine/OS versions (no workload) aren't compared — each is scored on its own. Considered:
+  no comparison for hosts at all (simpler, but loses the real staging → live pairs).
 - **Adding hosts**: UI "Add host" → download the Compose file + a `.env` with the token, `docker compose up -d`;
   or `owl host add <name> --stage … --tenant … --env-file owl-agent.env` (token straight to a file, through the
   existing API-token path for `POST /clusters` with a kind). **Owl never deploys to hosts** and never holds SSH

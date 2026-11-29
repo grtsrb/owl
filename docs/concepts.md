@@ -293,7 +293,13 @@ in both:
   something skipped the path,
 - **only in** — the component runs only in some of the tenant's clusters: information, not a problem
   (environments don't all run the same things). Docker hosts are left out: each host has its own job, so
-  "GitLab not running in the SFTP host" would say nothing. Version drift between hosts still shows.
+  "GitLab not running in the SFTP host" would say nothing.
+
+Docker hosts are compared between stages only with other hosts running the **same Compose project and
+service** — `sftp`/`rclone` on a staging and a live SFTP host gives "1.69.1 in staging, not yet in live", but
+nginx inside Sentry and nginx on another host are a coincidence, not a promotion path. Hosts are never
+compared with clusters, and a host's Docker Engine and OS versions aren't compared between stages (each is
+still scored on its own).
 
 When you select a subset of clusters in the UI, drift involving unselected clusters is hidden.
 

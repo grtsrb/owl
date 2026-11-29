@@ -210,7 +210,8 @@ func stageNames(st []store.StageInfo) []string {
 
 // drift compares stages in their configured order, separately per tenant (IT's staging says nothing
 // about DS's prod): each cluster of a later stage against the newest version of the previous stage
-// present for that component, so partially promoted stages are reported per cluster. Clusters where
+// present for that component, so partially promoted stages are reported per cluster. Docker hosts are
+// compared only with hosts running the same Compose project and service. Clusters where
 // the component doesn't run are only an info entry — environments legitimately differ (Kubernetes
 // clusters only: Docker hosts each have their own job).
 func drift(insts []ScoredInstance, order map[string]int, clusters []store.Cluster) []Drift {
@@ -228,9 +229,17 @@ func drift(insts []ScoredInstance, order map[string]int, clusters []store.Cluste
 		tenants = append(tenants, t)
 	}
 	sort.Strings(tenants)
+	kind := map[string]store.SourceKind{}
+	for _, c := range clusters {
+		kind[c.Name] = c.Kind
+	}
 
 	for _, tenant := range tenants {
-		newest := map[string]map[string]catalog.Version{} // stage -> cluster -> newest version there
+		// Stage comparison groups: all Kubernetes clusters of the tenant together; a Docker host only with
+		// other hosts running the same Compose project and service (sftp/rclone on aws-sftp-staging and
+		// aws-sftp) — nginx inside Sentry and nginx on another host are a coincidence, not a promotion path.
+		// Hosts' engine and OS (no workload) aren't compared either. Clusters and hosts are never mixed.
+		groups := map[string]map[string]map[string]catalog.Version{} // group -> stage -> cluster -> newest version
 		running := map[string]bool{}
 		for _, in := range byTenant[tenant] {
 			running[in.Cluster] = true
@@ -241,6 +250,17 @@ func drift(insts []ScoredInstance, order map[string]int, clusters []store.Cluste
 			if !ok {
 				continue
 			}
+			group := ""
+			if kind[in.Cluster] == store.KindHost {
+				if in.Workload == "" {
+					continue
+				}
+				group = "host:" + in.Namespace + "/" + in.Workload
+			}
+			if groups[group] == nil {
+				groups[group] = map[string]map[string]catalog.Version{}
+			}
+			newest := groups[group]
 			if newest[in.Stage] == nil {
 				newest[in.Stage] = map[string]catalog.Version{}
 			}
@@ -248,39 +268,47 @@ func drift(insts []ScoredInstance, order map[string]int, clusters []store.Cluste
 				newest[in.Stage][in.Cluster] = v
 			}
 		}
-		var present []string
-		for st := range newest {
-			present = append(present, st)
+		groupKeys := make([]string, 0, len(groups))
+		for g := range groups {
+			groupKeys = append(groupKeys, g)
 		}
-		sort.Slice(present, func(i, j int) bool {
-			if order[present[i]] != order[present[j]] {
-				return order[present[i]] < order[present[j]]
+		sort.Strings(groupKeys)
+		for _, g := range groupKeys {
+			newest := groups[g]
+			var present []string
+			for st := range newest {
+				present = append(present, st)
 			}
-			return present[i] < present[j]
-		})
-		for i := 0; i+1 < len(present); i++ {
-			early, late := present[i], present[i+1]
-			var best catalog.Version
-			bestCluster := ""
-			for c, v := range newest[early] {
-				if bestCluster == "" || v.Compare(best) > 0 || v.Compare(best) == 0 && c < bestCluster {
-					best, bestCluster = v, c
+			sort.Slice(present, func(i, j int) bool {
+				if order[present[i]] != order[present[j]] {
+					return order[present[i]] < order[present[j]]
 				}
-			}
-			var cs []clusterV
-			for c, v := range newest[late] {
-				cs = append(cs, clusterV{c, v})
-			}
-			sort.Slice(cs, func(a, b int) bool { return cs[a].cluster < cs[b].cluster })
-			for _, c := range cs {
-				pair := []string{bestCluster, c.cluster}
-				switch cmp := c.v.Compare(best); {
-				case cmp > 0:
-					out = append(out, Drift{DriftAnomaly, fmt.Sprintf("%s (%s) runs %s, newer than %s (%s) — changed outside the promotion path?",
-						c.cluster, late, c.v, early, best), tenant, pair})
-				case cmp < 0:
-					out = append(out, Drift{DriftPending, fmt.Sprintf("%s in %s, not yet in %s (%s runs %s)",
-						best, early, late, c.cluster, c.v), tenant, pair})
+				return present[i] < present[j]
+			})
+			for i := 0; i+1 < len(present); i++ {
+				early, late := present[i], present[i+1]
+				var best catalog.Version
+				bestCluster := ""
+				for c, v := range newest[early] {
+					if bestCluster == "" || v.Compare(best) > 0 || v.Compare(best) == 0 && c < bestCluster {
+						best, bestCluster = v, c
+					}
+				}
+				var cs []clusterV
+				for c, v := range newest[late] {
+					cs = append(cs, clusterV{c, v})
+				}
+				sort.Slice(cs, func(a, b int) bool { return cs[a].cluster < cs[b].cluster })
+				for _, c := range cs {
+					pair := []string{bestCluster, c.cluster}
+					switch cmp := c.v.Compare(best); {
+					case cmp > 0:
+						out = append(out, Drift{DriftAnomaly, fmt.Sprintf("%s (%s) runs %s, newer than %s (%s) — changed outside the promotion path?",
+							c.cluster, late, c.v, early, best), tenant, pair})
+					case cmp < 0:
+						out = append(out, Drift{DriftPending, fmt.Sprintf("%s in %s, not yet in %s (%s runs %s)",
+							best, early, late, c.cluster, c.v), tenant, pair})
+					}
 				}
 			}
 		}
@@ -288,10 +316,6 @@ func drift(insts []ScoredInstance, order map[string]int, clusters []store.Cluste
 		// Only Kubernetes clusters count as missing: a tenant's clusters are usually one setup at different
 		// stages, while each Docker host has its own job (GitLab "not running in" the SFTP host says nothing).
 		// A component that runs on hosts only gets no note.
-		kind := map[string]store.SourceKind{}
-		for _, c := range clusters {
-			kind[c.Name] = c.Kind
-		}
 		inCluster := false
 		for name := range running {
 			inCluster = inCluster || kind[name] != store.KindHost
