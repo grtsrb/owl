@@ -955,6 +955,14 @@ image (or the one that does is rejected).
 - **Dev**: `make hosts-up` gives `aws-sftp` and a new `hz-vpn` host a dpkg directory taken from a real
   `ubuntu:24.04` container with strongSwan + openssh-server installed, `status` edited to older versions.
   Unit tests use recorded OSV answers.
+- **Verified 2026-11-29** (step 1, Ubuntu 24.04 containers): OpenZiti's repo has `openziti` (CLI),
+  `openziti-router`, `openziti-controller` (2.0.8, suite `debian`) and `ziti-edge-tunnel` (1.20.0, suite
+  `jammy` — the tunneler's repo line differs), versions **without** a Debian revision; rclone.org's `.deb` =
+  `1.76.0` (Maintainer Nick Craig-Wood) vs Ubuntu's `1.60.1+dfsg-3ubuntu0.24.04.6` — the "no revision = vendor"
+  rule holds; `install.sh` copies `/usr/bin/rclone` (invisible). dpkg **omits `Source:`** when it equals the
+  package name and may write `Source: name (version)` when the binary version differs — parser defaults to the
+  package name and strips the parenthesis. A directory mount sees `apt install` (status inode changed
+  2314662 → 2315251, the reader saw 92 → 107 packages).
 - **Build order** (one branch `m17-packages`, one review): (1) verify OpenZiti's apt package names + version
   format, rclone `.deb` version format, and that the directory mount sees an `apt upgrade`; (2) dpkg parser +
   version comparison; (3) wire, watched list in the ingest reply, Compose mount, change check; (4) catalog
