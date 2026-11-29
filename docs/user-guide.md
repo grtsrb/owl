@@ -39,7 +39,8 @@ selected and opens a list ("3 clusters · 5 hosts"). Shortcuts at the top select
 only **Clusters** or only **Hosts** (when you have both), and one **tenant** (when there's more than one); below, the clusters grouped by stage — tick single clusters, or click a
 stage name for only that stage. A filter box appears once you have many clusters. The button is
 highlighted when the selection is a custom one. The selection is kept in the URL (`?clusters=…`), so you can bookmark or share
-a view. Other pages always show every cluster. Everywhere, a wheel icon marks a Kubernetes cluster and a
+a view, and remembered in this browser: opening Overview or Changes from the sidebar (or coming back from a
+component) brings your last selection back. Choosing **All** forgets it. Other pages always show every cluster. Everywhere, a wheel icon marks a Kubernetes cluster and a
 screen icon a Docker host.
 
 **Tables** show 10 rows per page by default (10 / 25 / 50 / All — remembered per browser). Filters,
@@ -54,15 +55,18 @@ goes back to page 1.
 - **Top actions** — the five most urgent components: highest level first, then those running in your
   last (live) stage, then those affecting the most clusters.
 - **Cluster cards** — per cluster: Kubernetes version and its EOL status, last report, and how many
-  components are at each level *in that cluster*.
+  components are at each level *in that cluster*. With many clusters and hosts the cards scroll inside
+  their box.
 - **Components** — one cluster selected: a detailed list with versions and reasons. Several clusters:
   a components × clusters matrix, one cell per cluster with its version and level.
   - **Level chips** above the table (All, Critical, High, …) filter it: a chip lists the components
     whose level — the worst across the selected clusters: the dot next to the name, or the Level column
     when one cluster is selected — is that level. Its number is exactly how many rows you get, search
     included.
-  - **Recommended action** column: the component's goal ("Update to 1.14.7 — fixes 11 high
-    advisories") and what each group of clusters needs to get there.
+  - **Recommended action**: in the matrix, under each component's name — its goal ("Update to 1.14.7 —
+    fixes 11 high advisories"), so it stays in view however many clusters are selected; hover a version cell
+    for what that cluster needs. In the one-cluster list it's a column, with what each group of clusters
+    needs to get there.
   - Note icons (retired, archived, drift, unpinned, needs review, no advisory data, stale data) are
     explained in the legend.
   - Click a row to open a side panel with the details; **What do the levels mean?** spells out the
