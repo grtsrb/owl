@@ -1,5 +1,6 @@
 import { api, type Change } from "../api";
 import { useReporting } from "../App";
+import { SourceIcon } from "../icons";
 import { useClusterSelection } from "../model";
 import { ago, Card, Empty, ErrorBox, Loading, Tag, useApi } from "../ui";
 import { DocHelp } from "./Docs";
@@ -39,7 +40,7 @@ export default function Changes() {
             <div className="table-wrap">
               <table>
                 <thead><tr><th>When</th><th>Where</th><th>Type</th><th>Workload</th><th>Change</th></tr></thead>
-                <tbody>{shown.map((c) => <Row key={c.id} c={c} />)}</tbody>
+                <tbody>{shown.map((c) => <Row key={c.id} c={c} kind={reporting?.find((r) => r.name === c.cluster)?.kind} />)}</tbody>
               </table>
             </div>
           )}
@@ -48,12 +49,12 @@ export default function Changes() {
   );
 }
 
-function Row({ c }: { c: Change }) {
+function Row({ c, kind }: { c: Change; kind?: "cluster" | "host" }) {
   const [label, tone] = typeLabel[c.type] ?? [c.type, "neutral"];
   return (
     <tr>
       <td title={c.at}>{ago(c.at)}</td>
-      <td>{c.cluster}</td>
+      <td style={{ whiteSpace: "nowrap" }}><SourceIcon kind={kind} />{c.cluster}</td>
       <td><Tag tone={tone}>{label}</Tag></td>
       <td>{c.workload ? <>{c.namespace ? c.namespace + "/" : ""}{c.workload}<div className="subtle">{c.kind} · {c.container}</div></> : "—"}</td>
       <td className="mono">

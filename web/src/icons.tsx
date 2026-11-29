@@ -33,6 +33,8 @@ export const Icon = {
   review: () => <Svg size={14}><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></Svg>,
   nocve: () => <Svg size={14}><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" /><path d="M10 10a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2M12 16h.01" /></Svg>,
   shield: () => <Svg size={18}><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" /><path d="m9 12 2 2 4-4" /></Svg>,
+  /** A Kubernetes cluster (a ship's wheel in a heptagon), next to its name wherever clusters and hosts are listed. */
+  k8s: () => <Svg size={14}><polygon points="12.0,2.5 19.4,6.1 21.3,14.1 16.1,20.6 7.9,20.6 2.7,14.1 4.6,6.1" /><circle cx="12" cy="12" r="1.6" /><path d="M12 12L12.0 6.5M12 12L16.3 8.6M12 12L17.4 13.2M12 12L14.4 17.0M12 12L9.6 17.0M12 12L6.6 13.2M12 12L7.7 8.6" /></Svg>,
   /** A Docker host (a single machine with containers), next to its name wherever clusters are listed. */
   host: () => <Svg size={14}><rect x="3" y="4" width="18" height="12" rx="1.5" /><path d="M8 20h8M12 16v4M7 8h2M7 11h2" /></Svg>,
   stale: () => <Svg size={14}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></Svg>,
@@ -40,6 +42,7 @@ export const Icon = {
 
 /** Shows the host icon for a Docker host (clusters stay as they were). */
 export function SourceIcon({ kind }: { kind?: "cluster" | "host" }) {
-  if (kind !== "host") return null;
-  return <span className="src-icon" title="Docker host">{Icon.host()}</span>;
+  return kind === "host"
+    ? <span className="src-icon" title="Docker host">{Icon.host()}</span>
+    : <span className="src-icon" title="Kubernetes cluster">{Icon.k8s()}</span>;
 }

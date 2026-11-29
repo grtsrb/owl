@@ -23,18 +23,34 @@ export function ClusterPicker({ clusters }: { clusters: Cluster[] }) {
     return out;
   }, [clusters]);
   const tenants = useMemo(() => [...new Set(clusters.map((c) => c.tenant))].sort(), [clusters]);
+  const kinds = useMemo(() => {
+    const k8s = clusters.filter((c) => c.kind !== "host").map((c) => c.name);
+    const hosts = clusters.filter((c) => c.kind === "host").map((c) => c.name);
+    return k8s.length && hosts.length ? { k8s, hosts } : null; // the shortcuts only when there are both
+  }, [clusters]);
 
   const chosen = new Set(sel.selected);
   const same = (names: string[]) => names.length === chosen.size && names.every((n) => chosen.has(n));
   const activeStage = sel.isAll ? null : stages.find((s) => same(s.names))?.stage ?? null;
   const activeTenant = sel.isAll || activeStage ? null : tenants.find((t) => same(clusters.filter((c) => c.tenant === t).map((c) => c.name))) ?? null;
+  const activeKind = !kinds || sel.isAll ? null // may light up together with a tenant (all of DevOps = all hosts)
+    : same(kinds.k8s) ? "k8s" : same(kinds.hosts) ? "hosts" : null;
   const custom = !sel.isAll && !activeStage;
   const n = sel.selected.length;
-  const label = sel.isAll ? `${clusters.length} cluster${clusters.length === 1 ? "" : "s"}`
+  const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? "" : "s"}`;
+  // "3 clusters · 5 hosts" when there are both kinds, so the button says what it covers.
+  const counted = (names: string[]) => {
+    const hosts = names.filter((x) => clusters.find((c) => c.name === x)?.kind === "host").length;
+    return hosts === 0 ? plural(names.length, "cluster") : names.length === hosts ? plural(hosts, "host")
+      : `${plural(names.length - hosts, "cluster")} · ${plural(hosts, "host")}`;
+  };
+  const label = sel.isAll ? counted(clusters.map((c) => c.name))
     : n === 1 ? sel.selected[0]
-    : activeStage ? `${activeStage[0].toUpperCase()}${activeStage.slice(1)} · ${n} clusters`
-    : activeTenant ? `Tenant ${activeTenant} · ${n}`
-    : `${n} of ${clusters.length} clusters`;
+    : activeStage ? `${activeStage[0].toUpperCase()}${activeStage.slice(1)} · ${counted(sel.selected)}`
+    : activeTenant ? `Tenant ${activeTenant} · ${counted(sel.selected)}`
+    : activeKind ? counted(sel.selected)
+    : `${n} of ${clusters.length} selected`;
+  const oneKind = n === 1 ? clusters.find((c) => c.name === sel.selected[0])?.kind : activeKind === "hosts" ? "host" : activeKind === "k8s" ? "cluster" : undefined;
 
   // Close on a click outside or Escape.
   useEffect(() => {
@@ -54,7 +70,7 @@ export function ClusterPicker({ clusters }: { clusters: Cluster[] }) {
       <div className="pick" ref={box}>
         <button className={`pick-btn${custom ? " custom" : ""}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}
           aria-label={`Clusters: ${label}`} title={sel.selected.join(", ")}>
-          <Icon.clusters />
+          {oneKind ? <SourceIcon kind={oneKind} /> : <Icon.clusters />}
           <span className="pick-label">{label}</span>
           <Icon.chevron />
         </button>
@@ -73,6 +89,15 @@ export function ClusterPicker({ clusters }: { clusters: Cluster[] }) {
                   <button key={s.stage} className={`chip small cap${activeStage === s.stage ? " on" : ""}`} aria-pressed={activeStage === s.stage}
                     onClick={() => sel.set(s.names)}>{s.stage}</button>
                 ))}
+              </div>
+            )}
+            {kinds && (
+              <div className="pick-tenants">
+                <span className="pick-h">Kind</span>
+                <button className={`chip small${activeKind === "k8s" ? " on" : ""}`} aria-pressed={activeKind === "k8s"}
+                  onClick={() => sel.set(kinds.k8s)}><SourceIcon kind="cluster" />Clusters</button>
+                <button className={`chip small${activeKind === "hosts" ? " on" : ""}`} aria-pressed={activeKind === "hosts"}
+                  onClick={() => sel.set(kinds.hosts)}><SourceIcon kind="host" />Hosts</button>
               </div>
             )}
             {tenants.length > 1 && (
