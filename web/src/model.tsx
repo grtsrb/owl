@@ -187,15 +187,17 @@ const PAGE_SIZE_KEY = "owl-page-size";
 export const PAGE_SIZES = [10, 25, 50, 0] as const; // 0 = all
 
 /** Rows per page: a per-browser preference (not in the URL). Storage may be blocked: default 10. */
-export function usePageSize(): [number, (n: number) => void] {
+/** The page size, remembered per browser — shared by the tables, or its own for a table that passes a key
+ *  (Changes: 50 by default, it's a long list read from the top). */
+export function usePageSize(key = PAGE_SIZE_KEY, fallback = 10): [number, (n: number) => void] {
   const [size, setSize] = useState<number>(() => {
-    try { const v = Number(localStorage.getItem(PAGE_SIZE_KEY)); return (PAGE_SIZES as readonly number[]).includes(v) && localStorage.getItem(PAGE_SIZE_KEY) !== null ? v : 10; }
-    catch { return 10; }
+    try { const raw = localStorage.getItem(key); const v = Number(raw); return raw !== null && (PAGE_SIZES as readonly number[]).includes(v) ? v : fallback; }
+    catch { return fallback; }
   });
   const update = useCallback((n: number) => {
     setSize(n);
-    try { localStorage.setItem(PAGE_SIZE_KEY, String(n)); } catch { /* storage blocked */ }
-  }, []);
+    try { localStorage.setItem(key, String(n)); } catch { /* storage blocked */ }
+  }, [key]);
   return [size, update];
 }
 

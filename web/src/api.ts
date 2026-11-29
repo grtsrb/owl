@@ -307,8 +307,8 @@ export const api = {
   report: () => request<Report>("GET", "/api/v1/report"),
   component: (id: string) => request<ComponentDetail>("GET", `/api/v1/components/${encodeURIComponent(id)}`),
   clusters: () => request<Cluster[]>("GET", "/api/v1/clusters"),
-  changes: (cluster = "", limit = 300) =>
-    request<Change[]>("GET", `/api/v1/changes?limit=${limit}${cluster ? `&cluster=${encodeURIComponent(cluster)}` : ""}`),
+  changes: (cluster = "", limit = 300, q = "") =>
+    request<Change[]>("GET", `/api/v1/changes?limit=${limit}${cluster ? `&cluster=${encodeURIComponent(cluster)}` : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}`),
   inventory: () => request<Inventory>("GET", "/api/v1/inventory"),
   policies: () => request<Policies>("GET", "/api/v1/policies"),
   setPolicy: (scope: string, policy: string) => request("PUT", `/api/v1/policies/${encodeURIComponent(scope)}`, { policy }),

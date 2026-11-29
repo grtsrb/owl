@@ -158,8 +158,12 @@ vulnerabilities (Trivy)* card, and a **Trivy: confirmed** tag on advisories Triv
 
 ## Changes
 
-History of what changed in the selected clusters: workloads/containers added or removed, image
-changes (old → new), Kubernetes version changes, and each cluster's first report. Newest first.
+History of what changed in the selected clusters and hosts: workloads/containers added or removed, image
+changes (old → new), Kubernetes, Docker Engine and OS version changes, apt packages installed, removed or
+upgraded, and each source's first report. Newest first, 50 per page by default (10 / 25 / 50 / All, remembered
+per browser). **Search** finds changes by image, version, workload, namespace or container (e.g. `nginx`,
+`1.27`, `openssh`) — across the whole history, not only the rows on screen; it's in the URL like the
+selection. Image digests are shortened (hover for the full one).
 
 ## Settings
 

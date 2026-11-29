@@ -517,7 +517,9 @@ type Store interface {
 	// A snapshot from a second Docker engine or cluster is refused with ErrOtherSource (and recorded).
 	Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapshot) (*IngestResult, error)
 	CurrentImages(ctx context.Context, clusterID int64) ([]ImageRow, error)
-	ListChanges(ctx context.Context, clusterName string, limit int) ([]Change, error)
+	// ListChanges: newest first. search (optional) matches the old/new value (image, version), workload,
+	// namespace or container, case-insensitively.
+	ListChanges(ctx context.Context, clusterName, search string, limit int) ([]Change, error)
 	// ChangesSince returns every cluster's changes at or after since, newest first (the weekly digest).
 	ChangesSince(ctx context.Context, since time.Time) ([]Change, error)
 	// AllChanges returns a cluster's full history, oldest first (for exports).

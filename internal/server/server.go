@@ -594,7 +594,12 @@ func (s *Server) clusterImages(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listChanges(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	cs, err := s.Store.ListChanges(r.Context(), r.URL.Query().Get("cluster"), limit)
+	search := r.URL.Query().Get("q")
+	if len(search) > 200 {
+		httpError(w, http.StatusBadRequest, "q: at most 200 characters")
+		return
+	}
+	cs, err := s.Store.ListChanges(r.Context(), r.URL.Query().Get("cluster"), search, limit)
 	if err != nil {
 		s.fail(w, err)
 		return

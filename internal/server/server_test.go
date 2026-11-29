@@ -11,7 +11,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -123,7 +125,7 @@ func TestIngestAndHistory(t *testing.T) {
 		t.Fatalf("second push: %d", code)
 	}
 
-	changes, err := db.ListChanges(ctx, "it-hetzner", 0)
+	changes, err := db.ListChanges(ctx, "it-hetzner", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,5 +678,55 @@ func TestSummaryEndpoints(t *testing.T) {
 	audit, _ := db.ListAudit(context.Background(), 10)
 	if len(audit) == 0 || audit[0].Action != "summary settings changed" || !strings.Contains(audit[0].Details, "mode=manual") {
 		t.Errorf("mode changes are audited: %+v", audit)
+	}
+}
+
+// Changes can be searched (by image, version, workload, namespace, container), case-insensitively, server-side —
+// so the search covers the whole history, not just the newest rows the page loaded. % and _ are literal.
+func TestChangesSearch(t *testing.T) {
+	srv, _, token := setup(t)
+	for _, imgs := range []map[string]string{
+		{"web": "nginx:1.25.4", "cache": "redis:7.2.4"},
+		{"web": "nginx:1.27.3", "cache": "redis:7.2.5", "new_one": "busybox:1.36"},
+	} {
+		if code := push(t, srv.URL, token, snap("v1.30.4+rke2r1", imgs)); code != http.StatusAccepted {
+			t.Fatalf("push: %d", code)
+		}
+	}
+	get := func(q string) []string {
+		t.Helper()
+		req, _ := http.NewRequest("GET", srv.URL+"/api/v1/changes?cluster=it-hetzner&q="+url.QueryEscape(q), nil)
+		withSession(req, testViewerToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var cs []store.Change
+		_ = json.NewDecoder(resp.Body).Decode(&cs)
+		var out []string
+		for _, c := range cs {
+			out = append(out, string(c.Type)+" "+c.Workload)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := get("NGINX"); !slices.Equal(got, []string{"image_changed web"}) {
+		t.Errorf("NGINX: %v", got)
+	}
+	if got := get("7.2.5"); !slices.Equal(got, []string{"image_changed cache"}) {
+		t.Errorf("7.2.5: %v", got)
+	}
+	if got := get("new_"); !slices.Equal(got, []string{"added new_one"}) {
+		t.Errorf("new_ (the _ is literal): %v", got)
+	}
+	if got := get("n_w"); len(got) != 0 {
+		t.Errorf("n_w must not match new_one (_ is no wildcard): %v", got)
+	}
+	if got := get("%"); len(got) != 0 {
+		t.Errorf("%% is literal: %v", got)
+	}
+	if got := get(""); len(got) < 3 {
+		t.Errorf("no search: everything: %v", got)
 	}
 }

@@ -532,8 +532,9 @@ type changeJSON struct {
 }
 
 func runChanges(a *App, ctx context.Context, args []string) error {
-	f := a.newFlags("changes", "changes [--cluster name] [--limit 50] [-o json]", true)
+	f := a.newFlags("changes", "changes [--cluster name] [--search text] [--limit 50] [-o json]", true)
 	cluster := f.String("cluster", "", "only this cluster")
+	search := f.String("search", "", "only changes whose image, version, workload, namespace or container contains this (case-insensitive)")
 	limit := f.Int("limit", 50, "at most this many (newest first, ≤ 1000)")
 	if _, err := f.parse(args); err != nil {
 		return err
@@ -548,6 +549,9 @@ func runChanges(a *App, ctx context.Context, args []string) error {
 	q := url.Values{"limit": {strconv.Itoa(*limit)}}
 	if *cluster != "" {
 		q.Set("cluster", *cluster)
+	}
+	if *search != "" {
+		q.Set("q", *search)
 	}
 	var cs []changeJSON
 	if done, err := a.getRaw(ctx, c, f, "/api/v1/changes?"+q.Encode(), &cs); done || err != nil {

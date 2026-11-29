@@ -189,7 +189,7 @@ func TestHostPackagesHistory(t *testing.T) {
 		return c.Host.Packages
 	}
 	pkgChanges := func() []string {
-		cs, _ := db.ListChanges(ctx, "hz-vpn", 100)
+		cs, _ := db.ListChanges(ctx, "hz-vpn", "", 100)
 		var out []string
 		for _, c := range cs {
 			if c.Kind == "package" {
@@ -310,7 +310,7 @@ func TestHostPackagesWatchedChanges(t *testing.T) {
 	// And forgets openssh-server.
 	push(false, []string{"strongswan-swanctl"}, swan, swanI386)
 
-	cs, _ := db.ListChanges(ctx, "hz-vpn", 100)
+	cs, _ := db.ListChanges(ctx, "hz-vpn", "", 100)
 	for _, c := range cs {
 		if c.Kind == "package" {
 			t.Errorf("#3/#9: recorded %s %s %s→%s — the catalog changed, the host didn't", c.Type, c.Workload, c.OldValue, c.NewValue)

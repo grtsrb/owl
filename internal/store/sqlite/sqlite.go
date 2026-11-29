@@ -779,15 +779,22 @@ func (d *DB) CurrentImages(ctx context.Context, clusterID int64) ([]store.ImageR
 	return currentImages(ctx, d.db, clusterID)
 }
 
-func (d *DB) ListChanges(ctx context.Context, clusterName string, limit int) ([]store.Change, error) {
+func (d *DB) ListChanges(ctx context.Context, clusterName, search string, limit int) ([]store.Change, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	q := changeSelect
+	q := changeSelect + " WHERE 1=1"
 	args := []any{}
 	if clusterName != "" {
-		q += " WHERE c.name=?"
+		q += " AND c.name=?"
 		args = append(args, clusterName)
+	}
+	if search = strings.TrimSpace(search); search != "" {
+		// LIKE is case-insensitive for ASCII in SQLite; % and _ in the search are literal.
+		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(search) + "%"
+		q += ` AND (ch.old_value LIKE ? ESCAPE '\' OR ch.new_value LIKE ? ESCAPE '\' OR ch.workload LIKE ? ESCAPE '\'
+			OR ch.namespace LIKE ? ESCAPE '\' OR ch.container LIKE ? ESCAPE '\')`
+		args = append(args, like, like, like, like, like)
 	}
 	q += " ORDER BY ch.at DESC, ch.id DESC LIMIT ?"
 	args = append(args, limit)
