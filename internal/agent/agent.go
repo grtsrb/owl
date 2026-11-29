@@ -71,6 +71,12 @@ type Source interface {
 	Collect(ctx context.Context) (*snapshot.Snapshot, error)
 }
 
+// PackageWatcher is a Source that reports installed packages: the server's reply says which ones
+// (milestone 17).
+type PackageWatcher interface {
+	SetWatched(names []string) bool
+}
+
 // Watcher is a Source that can signal changes; the agent then pushes right after them and the regular
 // push becomes a heartbeat.
 type Watcher interface {
@@ -255,6 +261,25 @@ func (a *Agent) push(ctx context.Context, snap *snapshot.Snapshot) error {
 	}
 }
 
+// maxReply bounds the server's answer the agent reads (a watched-package list of a few thousand names).
+const maxReply = 256 << 10
+
+// applyReply hands the watched-package list of an accepted push to the source. A reply without one (an
+// older server) changes nothing.
+func (a *Agent) applyReply(raw []byte) {
+	pw, ok := a.Source.(PackageWatcher)
+	if !ok {
+		return
+	}
+	var r snapshot.IngestReply
+	if json.Unmarshal(raw, &r) != nil || r.WatchPackages == nil {
+		return
+	}
+	if pw.SetWatched(*r.WatchPackages) {
+		a.Log.Info("watched packages updated", "count", len(*r.WatchPackages))
+	}
+}
+
 // retryAfter reads a 429's Retry-After in seconds, capped (a server can't park the agent for long).
 func (a *Agent) retryAfter(h string) time.Duration {
 	capd := a.retryAfterCap
@@ -286,7 +311,7 @@ func (a *Agent) pushOnce(ctx context.Context, url string, body []byte) (retry bo
 		return true, 0, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxReply))
 	msg := raw
 	var e struct {
 		Error string `json:"error"`
@@ -296,6 +321,7 @@ func (a *Agent) pushOnce(ctx context.Context, url string, body []byte) (retry bo
 	}
 	switch {
 	case resp.StatusCode < 300:
+		a.applyReply(raw)
 		return false, 0, nil
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return true, a.retryAfter(resp.Header.Get("Retry-After")), fmt.Errorf("server returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))

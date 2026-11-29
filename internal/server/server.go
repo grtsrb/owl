@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"owl/internal/auth"
 	"owl/internal/backup"
 	"owl/internal/catalog"
+	"owl/internal/dpkg"
 	"owl/internal/inventory"
 	"owl/internal/notify"
 	"owl/internal/policy"
@@ -315,6 +317,12 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var watched []string
+	if snap.Host != nil {
+		watched = s.cat().WatchedPackages()
+		snap.Host.Packages = keepWatched(snap.Host.Packages, watched)
+	}
+
 	res, err := s.Store.Ingest(r.Context(), cluster.ID, &snap)
 	if errors.Is(err, store.ErrOtherSource) {
 		if cluster.Kind == store.KindHost {
@@ -342,7 +350,29 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 	// Every push: a new digest often arrives without a template change (pods restarted after the change was
 	// already reported, or a re-pushed mutable tag). The sync is cheap and idempotent.
 	s.kickScans()
-	writeJSON(w, http.StatusAccepted, map[string]any{"cluster": cluster.Name, "changes": len(res.Changes)})
+	reply := snapshot.IngestReply{Cluster: cluster.Name, Changes: len(res.Changes)}
+	if cluster.Kind == store.KindHost {
+		reply.WatchPackages = &watched
+	}
+	writeJSON(w, http.StatusAccepted, reply)
+}
+
+// keepWatched drops what the server didn't ask for (a buggy or modified agent must not get a host's whole
+// package list stored — DESIGN.md milestone 17) and entries that aren't valid dpkg data.
+func keepWatched(pkgs []snapshot.Package, watched []string) []snapshot.Package {
+	var out []snapshot.Package
+	seen := map[snapshot.Package]bool{}
+	for _, p := range pkgs {
+		if _, ok := slices.BinarySearch(watched, p.Name); !ok || seen[p] || !dpkg.ValidName(p.Source) {
+			continue
+		}
+		if _, ok := dpkg.ParseVersion(p.Version); !ok || len(p.Version) > 128 {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
 }
 
 // shapeError says why a snapshot doesn't fit the kind of the token's source ("" = it does): a host's token

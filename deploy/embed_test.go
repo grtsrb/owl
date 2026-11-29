@@ -61,6 +61,10 @@ func TestHostCompose(t *testing.T) {
 	if !c.Networks["docker-api"].Internal || len(proxy.Networks) != 1 || proxy.Networks[0] != "docker-api" {
 		t.Errorf("the proxy must sit only on the internal network: %+v %+v", proxy.Networks, c.Networks)
 	}
+	// The agent's only mount is the package database, read-only (milestone 17).
+	if len(agent.Volumes) != 1 || agent.Volumes[0] != "${DPKG_DIR:-/var/lib/dpkg}:/host/dpkg:ro" {
+		t.Errorf("agent volumes: %v (only the package database, read-only)", agent.Volumes)
+	}
 	if !strings.HasPrefix(proxy.User, "65534:") {
 		t.Errorf("proxy user: %q", proxy.User)
 	}

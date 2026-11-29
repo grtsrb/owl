@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -41,6 +42,9 @@ type Component struct {
 	// another built-in component's id (quay.io/cilium/cilium-envoy -> cilium; applies everywhere). The
 	// recommended action is then "upgrade RKE2/Cilium", not "upgrade CoreDNS/Envoy"; levels are unchanged.
 	BundledWith map[string]string `json:"bundledWith,omitempty"`
+	// Packages (milestone 17): installed dpkg package names that are this component on a Docker host
+	// (strongswan, strongswan-swanctl, charon-systemd). Agents report only names some component lists.
+	Packages []string `json:"packages,omitempty"`
 	// Custom: added in the UI (stored in the database), not part of the built-in catalog.
 	Custom bool `json:"custom,omitempty"`
 
@@ -52,6 +56,22 @@ type Component struct {
 type OSVPackage struct {
 	Ecosystem string `json:"ecosystem"`
 	Name      string `json:"name"`
+}
+
+// WatchedPackages is every package name some component lists, sorted and unique: what host agents report.
+func (c *Catalog) WatchedPackages() []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for i := range c.Components {
+		for _, p := range c.Components[i].Packages {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ByID returns the component with the given ID, or nil.

@@ -40,7 +40,12 @@ func runAgent(args []string) error {
 		if err != nil {
 			return err
 		}
-		col = &agent.DockerCollector{BaseURL: base, Version: version, HTTP: agent.NewDockerHTTPClient()}
+		dpkgDir := os.Getenv("OWL_DPKG_DIR") // the host's /var/lib/dpkg, mounted read-only (milestone 17)
+		if dpkgDir == "" {
+			dpkgDir = agent.DefaultDpkgDir
+		}
+		col = &agent.DockerCollector{BaseURL: base, Version: version, HTTP: agent.NewDockerHTTPClient(),
+			DpkgDir: dpkgDir, Log: log}
 	} else {
 		cfg, err := kubeConfig(*kubeconfig, *kubeContext)
 		if err != nil {

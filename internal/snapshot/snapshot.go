@@ -47,6 +47,29 @@ type Host struct {
 	Architecture    string `json:"architecture"` // as Docker reports it: x86_64, aarch64
 	// EngineID is the engine's stable ID (/info ID): the server notices one token used by two engines.
 	EngineID string `json:"engineID"`
+	// PackageDB is "dpkg" when the agent could read the host's package database (milestone 17: the
+	// Compose file mounts /var/lib/dpkg read-only); "" = not mounted, not a dpkg system, or an older agent.
+	PackageDB string `json:"packageDB,omitempty"`
+	// Packages: the installed packages the server asked for (IngestReply.WatchPackages) — never the whole
+	// list (DESIGN.md milestone 17).
+	Packages []Package `json:"packages,omitempty"`
+}
+
+// Package is one installed dpkg package: name, source package (OSV keys Ubuntu advisories on it) and
+// version — nothing else from the status file.
+type Package struct {
+	Name    string `json:"name"`
+	Source  string `json:"source"`
+	Version string `json:"version"`
+}
+
+// IngestReply is the server's answer to an accepted push.
+type IngestReply struct {
+	Cluster string `json:"cluster"`
+	Changes int    `json:"changes"`
+	// WatchPackages (Docker hosts, milestone 17): the package names the catalog knows; the agent reports
+	// only these from its next push on. Absent from older servers (the agent then reports none).
+	WatchPackages *[]string `json:"watchPackages,omitempty"`
 }
 
 type Cluster struct {
