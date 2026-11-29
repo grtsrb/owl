@@ -45,9 +45,9 @@ func TestScoreUbuntu(t *testing.T) {
 		actionNot string
 	}{
 		{"high with a fix = Critical, apt step to the newest fix", in, fetched,
-			[]upstream.Match{ubuntuMatch("CVE-2024-6387", "high", "1:9.6p1-3ubuntu13.3"), ubuntuMatch("CVE-2025-26465", "medium", "1:9.6p1-3ubuntu13.8")},
+			[]upstream.Match{ubuntuMatch("CVE-2025-26465", "medium", "1:9.6p1-3ubuntu13.8"), ubuntuMatch("CVE-2024-6387", "high", "1:9.6p1-3ubuntu13.3")}, // worst first in the why
 			LevelCritical, "CVE-2024-6387 (high, Ubuntu), fixed in 1:9.6p1-3ubuntu13.3", "", ActionApt,
-			"Update with apt: apt install --only-upgrade openssh-server", "in 1:9.6p1-3ubuntu13.8 — then restart the service", ""},
+			"Update with apt: apt install --only-upgrade openssh-server", "fixes CVE-2024-6387 (high), CVE-2025-26465 (medium), in 1:9.6p1-3ubuntu13.8 — then restart the service", ""},
 		{"medium", in, fetched, []upstream.Match{ubuntuMatch("CVE-2026-78123", "medium", "5.9.13-2ubuntu4.24.04.5")},
 			LevelMedium, "(medium, Ubuntu)", "", ActionApt, "", "", ""},
 		{"negligible counts as low", in, fetched, []upstream.Match{ubuntuMatch("CVE-2026-1", "low", "1:9.6p1-3ubuntu13.9")},

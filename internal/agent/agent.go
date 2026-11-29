@@ -58,8 +58,14 @@ func (c Config) Validate() error {
 // endpoint doesn't redirect, and following one could resend the bearer token to another URL
 // (e.g. downgraded to http).
 func NewHTTPClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	// Drop idle connections well before the server does (Owl's closes them after 60 s — its ReadTimeout —
+	// which is exactly the agent's minimum gap between pushes): reusing one the server is closing fails
+	// the push with EOF (Go doesn't retry a POST), seen live with the package follow-up push.
+	t.IdleConnTimeout = 30 * time.Second
 	return &http.Client{
-		Timeout: 30 * time.Second,
+		Transport: t,
+		Timeout:   30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

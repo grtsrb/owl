@@ -22,6 +22,8 @@ export default function ComponentPage() {
   const d = detail.data;
   const up = d.upstream;
 
+  // Ubuntu builds it and nothing else: judged by Ubuntu's security fixes only — no version target or policy.
+  const ubuntuOnly = !!d.component.ubuntu && !d.component.github && !d.component.eol;
   return (
     <>
       <p className="crumbs"><Link to="/">Overview</Link> / {d.component.name}</p>
@@ -30,7 +32,8 @@ export default function ComponentPage() {
           <h1 className="with-badge">{d.component.name} {c && <LevelBadge level={c.level} />}</h1>
           <p className="muted">
             {d.component.github && <a href={`https://github.com/${d.component.github}`} target="_blank" rel="noreferrer noopener">{d.component.github}</a>}
-            {up && <> · upstream data {ago(up.fetchedAt)}{up.stale && " (stale — upstream unreachable)"}</>}
+            {d.component.ubuntu && !d.component.github && <>Ubuntu package <span className="mono">{d.component.ubuntu}</span></>}
+            {up && <>{(d.component.github || d.component.ubuntu) && " · "}upstream data {ago(up.fetchedAt)}{up.stale && " (stale — upstream unreachable)"}</>}
           </p>
         </div>
       </div>
@@ -57,8 +60,9 @@ export default function ComponentPage() {
               <dt>Policy</dt><dd>{c.target.policy}{c.target.note && <div className="subtle">{c.target.note}</div>}</dd>
               <dt>Latest upstream</dt><dd className="mono">{up?.latestStable ?? "—"}</dd>
             </dl>
-          ) : <Empty>No target (no upstream release data).</Empty>}
-          {policies.data && (
+          ) : ubuntuOnly ? <Empty>No version target: Ubuntu builds this package, so the goal is Ubuntu's security updates (apt), not a release.</Empty>
+            : <Empty>No target (no upstream release data).</Empty>}
+          {policies.data && !ubuntuOnly && (
             <PolicyEditor
               key={id}
               scope={id}
@@ -85,7 +89,7 @@ export default function ComponentPage() {
       <ImageScans images={d.imageScans ?? []} />
 
       <Card title={`Release lines${up?.linesSource ? ` (${up.linesSource})` : ""}`}>
-        {up && up.lines.length ? (
+        {up?.lines?.length ? (
           <div className="table-wrap">
             <table>
               <thead><tr><th>Line</th><th>Latest</th><th>Released</th><th>Support</th><th>End of life</th></tr></thead>
@@ -135,7 +139,7 @@ function Instances({ c }: { c: ComponentReport }) {
                   {i.bundledWith && <BundledTag by={i.bundledName || distroName(i.bundledWith)} />}</td>
                 <td><b>{i.action.text}</b><div className="subtle">{i.action.why}</div></td>
                 <td>
-                  {i.score.reasons.length === 0 ? <span className="muted">At target, latest patch.</span> : <Reasons reasons={i.score.reasons} />}
+                  {i.score.reasons.length === 0 ? <span className="muted">{i.packageBuild === "ubuntu" ? "Has Ubuntu's security fixes." : "At target, latest patch."}</span> : <Reasons reasons={i.score.reasons} />}
                   {i.score.notes?.map((note, k) => <div key={k} className="subtle">ℹ {note}</div>)}
                 </td>
                 {vulnsAt && <td>{i.namespace && i.kind !== "package" ? <VulnCell images={vulnsAt(i)} /> : <span className="muted">—</span>}</td>}

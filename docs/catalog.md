@@ -122,6 +122,8 @@ components:
 | `releaseTagPrefix` | Only GitHub release tags with this prefix count (repositories that release several things). |
 | `osv` | `{ecosystem: Go, name: <module>}` — use OSV.dev for advisories instead of the repository's. Any OSV ecosystem works (`PyPI`, `Maven`, `npm` …); set it only when the package is the same project **and** its versions match the image tags. |
 | `bundledWith` | `{<image>: rke2 \| k3s \| <component id>}` — what ships and upgrades that image itself: a distribution (`rancher/hardened-*`, `rancher/mirrored-*`; applies in clusters of that distribution) or another built-in component (`quay.io/cilium/cilium-envoy: cilium`; applies everywhere). The recommended action becomes "Comes with RKE2 — upgrade RKE2 …" and the UI tags it *RKE2-managed* / *Cilium-managed*; the level is unchanged. Each image must also be in `images`. |
+| `packages` | Installed **apt package** names that are this component on a Docker host (`[strongswan, strongswan-swanctl, charon-systemd]`; several = one instance). Host agents report only names some component lists. See [Apt packages on hosts](concepts.md#apt-packages-on-hosts). |
+| `ubuntu` | The component's Ubuntu **source package** (`openssh` for `openssh-server`; `apt-cache showsrc <package>` shows it) — Ubuntu builds it, so a version with an Ubuntu revision is judged by Ubuntu's security fixes, not by `github` releases. Without it, packages are the vendor's own `.deb` (needs `github`). A component may have only packages. |
 | `source: cluster` | Not matched by image: the version comes from the cluster's nodes. |
 | `notes` | Shown with the component. |
 | `versionPattern` | A regular expression for tags Owl can't read on its own: its groups, joined with ".", are the version (`^(\d+\.\d+)_p(\d+)`: `9.7_p1-r4-ls163` → 9.7.1). Also for tags with two versions: `-kafka-(\d+\.\d+\.\d+)$` reads Strimzi's `0.45.0-kafka-3.9.0` as Kafka 3.9.0. |
@@ -144,8 +146,10 @@ releases `release-1.27.4`).
 **From the UI** (Settings → Catalog → **+ Add component**, or **New component** on a cluster's
 unrecognized image) — see [User guide → Catalog](user-guide.md#catalog). Such components live in the
 database (restored with backups) and work like built-in ones, except that they can't set `osv` or
-`releaseNotes`. A built-in component with the same id or image always wins; Settings then marks yours
-*Replaced by built-in*.
+`releaseNotes`. They can list apt packages and the Ubuntu source package (e.g. `nginx` from Ubuntu: packages
+`nginx nginx-common`, Ubuntu source `nginx` — no GitHub repository needed then); hosts start reporting the
+packages after their next push. A built-in component with the same id, image or package always wins; Settings
+then marks yours *Replaced by built-in*.
 
 **As a built-in entry**: what gets one is software that runs as a container image in the cluster, has a
 public GitHub repository with tagged releases, and whose image names and tag format were checked against

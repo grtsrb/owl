@@ -341,7 +341,11 @@ func scoreUbuntu(s *Score, in inventory.Instance, info *upstream.Info, matches [
 		}
 	}
 	if noFix > 0 {
-		s.Notes = append(s.Notes, fmt.Sprintf("%d advisories affect this version and Ubuntu hasn't released a fix yet", noFix))
+		note := fmt.Sprintf("%d advisories affect this version and Ubuntu hasn't released a fix yet", noFix)
+		if noFix == 1 {
+			note = "1 advisory affects this version and Ubuntu hasn't released a fix yet"
+		}
+		s.Notes = append(s.Notes, note)
 	}
 }
 

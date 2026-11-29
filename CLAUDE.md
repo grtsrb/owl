@@ -25,7 +25,7 @@ scanning (done: `internal/scan`, Vulnerabilities page) → 15.1 registry logins 
 `OWL_SECRET_KEY`) → 15.2 add a login where the scan fails (done: logins reusable
 across prefixes, Add login dialog, Test checks read access, dev GitLab + OpenZiti) → 16 Docker hosts (done: `owl agent --docker` behind
 socket-proxy, event-triggered pushes, host scoring) → 16.1 event pushes for clusters (done: `internal/agent/kwatch.go`)
-→ 17 software without Docker.
+→ 17 apt packages on Docker hosts (done: `internal/dpkg`, Ubuntu builds scored by Ubuntu's OSV data).
 Keep this file's commands and
 layout in sync as milestones land.
 
@@ -51,6 +51,7 @@ make mattermost-down
 make gitlab-up              # optional dev GitLab CE + registry (gitlab.owl.test / registry.owl.test), after make stack-up
 make gitlab-down
 make hosts-up               # dev Docker hosts (dind, real deploy/host/compose.yaml) + this machine's Docker; after stack-up
+                            # hz-vpn = Docker in Ubuntu 24.04 (dev/ubuntu-host.Dockerfile): real old apt packages
 make hosts-down
 make ziti-up [MODE=router]  # optional, after gitlab-up: Owl reaches the dev GitLab only through OpenZiti
 make ziti-case CASE=no-login-host|host-down|ok   # break it on purpose; make ziti-down = direct again
@@ -95,6 +96,15 @@ make dev-down
   pushed within `EngineTakeover`; rotate clears it). Scoring: `catalog.HostVersions` (docker-engine only for
   `UpstreamEngine` builds; OS components `source: host`, `NoPatch`), report `LTSLines`, policy never targets
   an EOL line. `dev/hosts.sh`.
+- Apt packages on hosts (milestone 17): `internal/dpkg` (stdlib only, in the slim agent: `ParseStatus` reads
+  only watched names, `Compare` = `dpkg --compare-versions`). The Compose file mounts `/var/lib/dpkg` read-only
+  (the directory: dpkg renames `status`); `agent/packages.go` reports watched packages, checks the file every
+  60 s, `packagesPending` until the first ingest reply (`IngestReply.WatchPackages` = `catalog.WatchedPackages`).
+  Server `keepWatched` drops the rest; sqlite `Ingest` keeps the last packages on a pending push and records
+  `store.DiffPackages`. Catalog `packages:` + `ubuntu:` (source package); `inventory.HostPackages` decides Ubuntu
+  build (Debian revision) vs vendor build; `upstream/ubuntu.go` = one OSV query per source for the `Ubuntu`
+  ecosystem, `UbuntuAdvisoriesFor` per release; `report.scoreUbuntu` (Ubuntu priority, no lines/target) +
+  `ActionApt`. Packages never in drift or summaries.
 - `internal/agent` — `Collector` lists workloads/pods/nodes and resolves pod ownership to the
   top-level workload (Pod→ReplicaSet→Deployment, Pod→Job→CronJob; pods owned by unknown kinds, e.g.
   operator CRDs, are grouped under that owner). Workload *templates* give the intended image (so

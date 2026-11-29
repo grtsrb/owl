@@ -76,7 +76,9 @@ Open from any component name. Shows:
 - every **instance** (cluster, namespace, workload, container, image, version) with its level and
   reasons,
 - **advisories** per running version: affected, fixed in, severity, links; "needs review" and "no
-  fix listed" separately; "no advisory data" when the project doesn't publish any,
+  fix listed" separately; "no advisory data" when the project doesn't publish any. For Ubuntu's build of
+  an apt package: Ubuntu's advisories for that version and Ubuntu release (links to ubuntu.com) — such a
+  component has no version target, policy editor or release lines (Ubuntu's security updates are the goal),
 - **release lines**: latest patch per line, LTS, end-of-life dates, where the data comes from
   (endoflife.date or GitHub releases) and when it was fetched,
 - **drift** between stages for each tenant,
@@ -103,13 +105,16 @@ page.
 ## Cluster page
 
 - **Header** — Kubernetes/RKE2 version and EOL, last report, counts per level. A host: Docker Engine and OS
-  with their status, and whether its agent pushes on changes. A warning appears if a second Docker engine
+  with their status, whether its agent pushes on changes, and **apt packages** — how many of the packages
+  Owl knows it reports, or *not visible* (an older Compose file without the package mount, or no apt). A warning appears if a second Docker engine
   uses the host's token, or if pushes are being refused for coming too often.
 - **Workloads** — every workload and container with image, version and level. Under the level: the
   action and the reasons. Flags (with tooltips and a legend; the rollout flags list what each pod image runs): unpinned, scaled to 0, stopped (a host's
-  container that isn't running), not rolled out, rollout in progress, mapped, in-house, in-house (marked), unrecognized, ignored. Filter by level, search, page.
+  container that isn't running), not rolled out, rollout in progress, mapped, in-house, in-house (marked), unrecognized, ignored,
+  **apt · Ubuntu** / **apt · vendor** ([apt packages](concepts.md#apt-packages-on-hosts): Ubuntu's build, checked
+  against Ubuntu's security fixes, or the vendor's own .deb, checked like its image). Filter by level, search, page.
   On a host the first column is the Compose project / service; a container started without Compose has
-  no project.
+  no project, and apt packages are in project **apt**.
 - **Unrecognized images** — images Owl doesn't know, per repository. Admins can:
   - add it as a **New component** (see [Catalog](#catalog)) — for software Owl's catalog doesn't know,
   - **Map** to a component (e.g. your mirror `harbor.example.com/x/redis` → Redis),
@@ -214,6 +219,10 @@ rewritten. See [policies](concepts.md#version-policies-and-targets).
   - **Name**, **ID** (fixed once saved), **image repositories** (without tag), **GitHub repository**
     (releases and advisories are read there), optional **endoflife.date product** — only if it's the
     same project.
+  - **apt packages** and **Ubuntu source package** — for software installed with apt on Docker hosts.
+    With an Ubuntu source package, Ubuntu's build is checked against Ubuntu's security fixes (no GitHub
+    repository needed); without one, the packages are the vendor's own .deb. Hosts report them after their
+    next push. Preview shows how many Ubuntu CVE records Owl found for the source package.
   - Owl **suggests** the GitHub repository from the image's source label (public registries only) or
     a GitHub repository with exactly the image's name, and endoflife.date products with a matching
     name. Check them — they're suggestions.

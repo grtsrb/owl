@@ -56,7 +56,8 @@ type Client struct {
 // Refresh gathers upstream info for one component. Partial failures are recorded in Errors; whatever
 // could be fetched is still returned.
 func (c *Client) Refresh(ctx context.Context, comp *catalog.Component) *Info {
-	info := &Info{ComponentID: comp.ID, FetchedAt: time.Now().UTC(), Advisories: []Advisory{}}
+	// Lists are never null in JSON: a package-only component (Ubuntu's build) has no release lines at all.
+	info := &Info{ComponentID: comp.ID, FetchedAt: time.Now().UTC(), Advisories: []Advisory{}, Lines: []ReleaseLine{}}
 	fail := func(what string, err error) { info.Errors = append(info.Errors, what+": "+err.Error()) }
 	releasesKnown := false // did we actually get release data? (an error must not read as "no releases")
 
@@ -95,6 +96,9 @@ func (c *Client) Refresh(ctx context.Context, comp *catalog.Component) *Info {
 		if l.LatestDate != nil && (info.LastReleaseAt == nil || l.LatestDate.After(*info.LastReleaseAt)) {
 			info.LastReleaseAt = l.LatestDate
 		}
+	}
+	if info.Lines == nil { // set to nil by a source that found none
+		info.Lines = []ReleaseLine{}
 	}
 	info.Retired = info.Archived && releasesKnown &&
 		(info.LastReleaseAt == nil || time.Since(*info.LastReleaseAt) > RetiredAfter)

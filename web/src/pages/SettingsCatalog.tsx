@@ -28,7 +28,7 @@ export default function CatalogComponents() {
     <>
       <Card title="Your components" actions={admin && <button className="btn primary" onClick={() => setDlg({ kind: "new" })}>+ Add component</button>}>
         <p className="subtle" style={{ margin: 0 }}>
-          Software Owl's built-in catalog doesn't know — e.g. an SFTP server. Owl then reads its releases, EOL dates and advisories
+          Software Owl's built-in catalog doesn't know — e.g. an SFTP server, or a package installed with apt on a host. Owl then reads its releases, EOL dates and advisories
           like any other component. A built-in component always takes precedence over one added here.
         </p>
         {custom.error ? <ErrorBox error={custom.error} retry={custom.reload} /> : !custom.data ? <Loading /> : custom.data.length === 0 ? (
@@ -333,7 +333,7 @@ function PreviewBox({ p }: { p: Preview }) {
           {p.ubuntuRecords !== undefined && <div><span>Ubuntu CVE records</span><b>{p.ubuntuRecords}</b></div>}
         </div>
       )}
-      {u && u.lines.length > 0 && (
+      {u && (u.lines?.length ?? 0) > 0 && (
         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           {u.lines.map((l) => <Tag key={l.name} tone={l.eol ? "warn" : "neutral"}>{l.name} → {l.latest}{l.lts ? " LTS" : ""}{l.eol ? " EOL" : l.eolDate ? ` (EOL ${l.eolDate.slice(0, 10)})` : ""}</Tag>)}
         </div>

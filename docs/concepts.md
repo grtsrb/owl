@@ -60,6 +60,33 @@ follows Docker's events, **polling only** if it can't (then it reports every 15 
 
 > **Why:** many services still run on plain Docker, some on purpose. Treating a host like a small cluster keeps one inventory, one scoring and one drift view while they're migrated. Pushing on changes means an upgrade shows up in a minute, not at the next poll; the full snapshot is still sent every time, so a missed event fixes itself.
 
+### Apt packages on hosts
+
+Some software on a Docker host isn't in a container: strongSwan, OpenSSH, an OpenZiti router installed with
+`apt`. The host agent reads the host's package database (`/var/lib/dpkg`, mounted read-only by the Compose file)
+and reports **only the packages Owl's catalog knows** — name, source package and version, never the whole
+package list. Owl's server tells the agent which ones in its answer to each push, and drops anything else it
+receives. Ubuntu only (dpkg); a host whose packages Owl can't judge shows them as *unknown* with the reason.
+
+A package shows up like a workload: project **apt**, kind `package`, flagged **apt · Ubuntu** or **apt · vendor**.
+Several packages of one component (strongSwan's `strongswan`, `strongswan-swanctl`, `charon-systemd`) are one
+instance, at the **lowest** of their versions — an `apt upgrade` that stopped half-way counts as the older one.
+
+- **Ubuntu's build** (the version has an Ubuntu revision: `1:9.6p1-3ubuntu13.20`) is judged **only by Ubuntu's
+  security fixes** for the host's release — Ubuntu backports fixes into old version numbers, so strongSwan's own
+  releases, release lines and EOL dates would be false alarms. Levels come from **Ubuntu's priority** for each
+  CVE (see [Advisories](#advisories)); there's no version target or policy, and the action is
+  "Update with apt". When nothing affects it, it's OK: *has Ubuntu's security fixes*. Support itself is the
+  OS's job — once a release leaves Ubuntu's standard support, the OS component is Critical.
+- **The vendor's own .deb** (no Ubuntu revision: rclone.org's `1.76.0`, OpenZiti's `2.0.8`) is scored exactly
+  like the project's image, from the package's version.
+
+The agent checks the package database every minute and pushes after a change, so an `apt upgrade` (or
+unattended-upgrades overnight) shows up within about a minute. Owl sees what's **installed**, not what
+**runs**: after an upgrade, a service keeps running the old binary until it's restarted — the action says so.
+
+> **Why:** the packages that matter most on an internet-facing host (VPN, SSH) are often not containers. Judging Ubuntu's build by upstream releases would flag every LTS package as years behind while it has every fix; Ubuntu's own security data says exactly which fix is missing and the apt command closes it. Reporting only known packages keeps the host's full software list on the host.
+
 ## Workloads, images and instances
 
 The agent reports every top-level **workload**: Deployments, StatefulSets, DaemonSets, CronJobs,
@@ -212,6 +239,11 @@ Grafana), that query returns every advisory regardless of version.
 - **No advisory data** — the project publishes no GitHub advisories (Postgres, nginx, HAProxy,
   metrics-server). Owl says so explicitly; it never shows "no vulnerabilities" for these.
 - Unpinned tags are never evaluated: `redis:7` could be any 7.x.
+- **Ubuntu's build of an apt package** is matched against **Ubuntu's** security data for the host's release
+  (OSV's `Ubuntu:24.04:LTS` records, with fixed versions in Ubuntu's numbering), compared like `dpkg` does.
+  The severity is **Ubuntu's priority** (critical/high, medium, low/negligible), not the CVSS score — it's how
+  Ubuntu rates the CVE for Ubuntu and decides whether a fix ships. A CVE Ubuntu hasn't fixed yet is a note.
+  Ubuntu Pro (ESM) fixes aren't used.
 
 These are advisories of the **component itself**. What else is inside its image (OS packages, libraries)
 is covered by [image vulnerabilities](#image-vulnerabilities).
@@ -280,6 +312,10 @@ one line per group of clusters says what each needs ("it-hetzner 1.14.6 → patc
 it-aws-prod 1.13.1 → 1 line behind"). The action is derived from the level and its reasons, never
 the other way round.
 
+For **Ubuntu's build of an apt package** the action is **Update with apt**: the exact command
+(`apt install --only-upgrade openssh-server`), the worst CVEs it fixes, the version to reach and
+"then restart the service".
+
 When the pods don't run the template's version and the template itself needs nothing, the action is
 **Finish the rollout to 1.36.6**, with what the pods run and what to check (restart the pods for
 `OnDelete`, or look at why the new pods aren't ready). When the template also needs a patch or upgrade,
@@ -303,7 +339,7 @@ in both:
 Docker hosts are compared between stages only with other hosts running the **same Compose project and
 service** — `sftp`/`rclone` on a staging and a live SFTP host gives "1.69.1 in staging, not yet in live", but
 nginx inside Sentry and nginx on another host are a coincidence, not a promotion path. Hosts are never
-compared with clusters, and a host's Docker Engine and OS versions aren't compared between stages (each is
+compared with clusters, and a host's Docker Engine, OS and apt packages aren't compared between stages (each is
 still scored on its own).
 
 When you select a subset of clusters in the UI, drift involving unselected clusters is hidden.
@@ -313,7 +349,8 @@ When you select a subset of clusters in the UI, drift involving unselected clust
 ## Change history
 
 On every report Owl compares the new intended images with the previous ones and records:
-`added`, `removed`, `image_changed` and `kubernetes_version_changed`. The first report from a cluster
+`added`, `removed`, `image_changed` and `kubernetes_version_changed` — on Docker hosts also the engine and OS
+version, and **apt packages** installed, removed or upgraded (`package_changed`). The first report from a cluster
 is a single `first_snapshot` event rather than hundreds of "added" ones. Replica counts and running
 pods are not recorded as changes (too noisy) — only the templates.
 

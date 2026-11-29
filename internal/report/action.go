@@ -86,12 +86,14 @@ func aptAction(in inventory.Instance, sc Score) Action {
 		return Action{ActionNone, "Up to date", "has Ubuntu's security fixes", ""}
 	}
 	to := ""
+	advs := slices.Clone(sc.Advisories)
+	slices.SortStableFunc(advs, func(a, b upstream.Match) int { return sevRank(b.Severity) - sevRank(a.Severity) }) // worst named first
 	var fixes []string
-	for _, m := range sc.Advisories {
+	for _, m := range advs {
 		if to == "" || dpkg.Compare(m.RelevantFix, to) > 0 {
 			to = m.RelevantFix
 		}
-		fixes = append(fixes, advisoryLabel(m.Advisory)+" ("+m.Severity+")")
+		fixes = append(fixes, advisoryLabel(m.Advisory)+" ("+nonEmpty(m.Severity, "not rated")+")")
 	}
 	why := "fixes " + strings.Join(firstN(fixes, 3), ", ")
 	if len(fixes) > 3 {
@@ -100,6 +102,20 @@ func aptAction(in inventory.Instance, sc Score) Action {
 	why += ", in " + to + " — then restart the service"
 	pkgs := strings.ReplaceAll(in.Workload, ",", "")
 	return Action{ActionApt, "Update with apt: apt install --only-upgrade " + pkgs, why, to}
+}
+
+func sevRank(s string) int {
+	switch s {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	}
+	return 0
 }
 
 func firstN(s []string, n int) []string {

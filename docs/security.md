@@ -87,6 +87,11 @@ What Owl can see, what it stores and sends, and how to run it safely.
   ID, and per container its name, image, image digest, state and **only** the `com.docker.compose.project` /
   `service` labels. **Never other labels** (they often hold secrets, e.g. Traefik basic-auth hashes), never
   environment variables, mounts, ports or logs; only images that containers use.
+- **Apt packages** (Ubuntu hosts): the agent container gets the host's `/var/lib/dpkg` **read-only** (the
+  directory — the only mount it has) and reports only the packages Owl's catalog lists (the server sends
+  that list in its answer to each push): name, source package and version. Never the whole package list,
+  descriptions or file lists; the server also drops anything it didn't ask for before storing, so a modified
+  agent can't upload a host's full software inventory.
 - **One token, one engine**: a host's token belongs to the first Docker engine that pushes with it. Pushes
   from a second engine are refused (`409`) while the first is active, and the host shows a warning — a copied
   `.env` can't make two machines' containers flip in History. After an hour of silence from the first
