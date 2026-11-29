@@ -18,6 +18,35 @@ type Snapshot struct {
 	CollectedAt   time.Time  `json:"collectedAt"`
 	Cluster       Cluster    `json:"cluster"`
 	Workloads     []Workload `json:"workloads"`
+	// Host is set only by a Docker host's agent (`owl agent --docker`, milestone 16); Cluster stays empty
+	// then. The server refuses a snapshot whose shape doesn't match the kind of the token's source.
+	Host *Host `json:"host,omitempty"`
+	// Events: the agent watches for changes and pushes on them (the regular push is then a heartbeat);
+	// false = it only polls (an old agent, or the event stream is down).
+	Events bool `json:"events,omitempty"`
+}
+
+// Workload kinds of a Docker host: a Compose service (Namespace = the Compose project) or a container
+// started without Compose (no namespace).
+const (
+	KindCompose   = "compose"
+	KindContainer = "container"
+)
+
+// Host describes a Docker host's engine and OS, from the Docker API's /version and /info.
+type Host struct {
+	EngineVersion string `json:"engineVersion"` // e.g. "29.10.1"
+	// EnginePlatform: "Docker Engine - Community" for upstream builds; distro packages and Docker Desktop
+	// report something else (or nothing).
+	EnginePlatform  string `json:"enginePlatform,omitempty"`
+	APIVersion      string `json:"apiVersion,omitempty"`
+	OperatingSystem string `json:"operatingSystem"` // e.g. "Ubuntu 24.04.1 LTS"
+	OSVersion       string `json:"osVersion,omitempty"`
+	OSType          string `json:"osType,omitempty"`
+	KernelVersion   string `json:"kernelVersion,omitempty"`
+	Architecture    string `json:"architecture"` // as Docker reports it: x86_64, aarch64
+	// EngineID is the engine's stable ID (/info ID): the server notices one token used by two engines.
+	EngineID string `json:"engineID"`
 }
 
 type Cluster struct {
@@ -36,7 +65,8 @@ type Node struct {
 }
 
 // Workload is a top-level controller (Deployment, StatefulSet, DaemonSet, CronJob), a Job without
-// a CronJob owner, or a bare Pod without any owner.
+// a CronJob owner, or a bare Pod without any owner — or, on a Docker host, a Compose service or a
+// container (KindCompose / KindContainer; "pods" are then containers).
 type Workload struct {
 	Kind      string `json:"kind"`
 	Namespace string `json:"namespace"`
@@ -64,4 +94,19 @@ type RunningImage struct {
 	ImageID string `json:"imageID,omitempty"`
 	Pods    int    `json:"pods"`
 	Ready   int    `json:"ready"`
+}
+
+// GoArch maps Docker's architecture name (uname -m) to the GOARCH-style name nodes report ("" = unknown).
+func (h *Host) GoArch() string {
+	switch h.Architecture {
+	case "x86_64", "amd64":
+		return "amd64"
+	case "aarch64", "arm64":
+		return "arm64"
+	case "armv7l", "armhf", "arm":
+		return "arm"
+	case "ppc64le", "s390x", "riscv64":
+		return h.Architecture
+	}
+	return ""
 }

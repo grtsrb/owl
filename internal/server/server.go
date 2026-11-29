@@ -86,6 +86,12 @@ type Server struct {
 	LogLevel *slog.LevelVar
 	LogFile  interface{ SetRetentionDays(int) }
 
+	// IngestMinGap: a source's pushes are accepted at most this often (0 = 30 s; negative = no limit, tests).
+	// Agents push on events now (milestone 16), so the server limits too — a buggy agent or a leaked token
+	// must not turn every push into a diff, history write and scan sync in a loop.
+	IngestMinGap time.Duration
+	pushes       pushGate
+
 	fetchKick chan struct{} // kickFetch → RunUpstreamRefresher
 	fetchOnce sync.Once
 
@@ -256,6 +262,19 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, wait := s.pushes.reserve(cluster.ID, s.ingestGap(), time.Now())
+	if wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+		httpError(w, http.StatusTooManyRequests, fmt.Sprintf("pushing too often (at most one push every %s)", s.ingestGap()))
+		return
+	}
+	accepted := false
+	defer func() {
+		if !accepted {
+			release() // a refused or failed push doesn't count against the next one
+		}
+	}()
+
 	var body io.Reader = http.MaxBytesReader(w, r.Body, maxCompressedBody)
 	if r.Header.Get("Content-Encoding") == "gzip" {
 		zr, err := gzip.NewReader(body)
@@ -290,11 +309,22 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if msg := shapeError(cluster.Kind, &snap); msg != "" {
+		httpError(w, http.StatusBadRequest, msg)
+		return
+	}
+
 	res, err := s.Store.Ingest(r.Context(), cluster.ID, &snap)
-	if err != nil {
+	if errors.Is(err, store.ErrOtherEngine) {
+		s.Log.Warn("host snapshot refused: token used by a second Docker engine", "host", cluster.Name)
+		httpError(w, http.StatusConflict, fmt.Sprintf("host %q already reports from another Docker engine with this token — "+
+			"give this machine its own host in Owl, or rotate the token if Docker on the host was reinstalled", cluster.Name))
+		return
+	} else if err != nil {
 		s.fail(w, err)
 		return
 	}
+	accepted = true
 	s.Log.Info("snapshot ingested", "cluster", cluster.Name, "workloads", len(snap.Workloads),
 		"changes", len(res.Changes), "first", res.First, "agent", snap.AgentVersion)
 	if len(res.Changes) > 0 || res.First {
@@ -306,6 +336,99 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 	// already reported, or a re-pushed mutable tag). The sync is cheap and idempotent.
 	s.kickScans()
 	writeJSON(w, http.StatusAccepted, map[string]any{"cluster": cluster.Name, "changes": len(res.Changes)})
+}
+
+// shapeError says why a snapshot doesn't fit the kind of the token's source ("" = it does): a host's token
+// can't report Kubernetes workloads and a cluster's token can't report Docker containers.
+func shapeError(kind store.SourceKind, snap *snapshot.Snapshot) string {
+	host := kind == store.KindHost
+	switch {
+	case host && snap.Host == nil:
+		return "this token belongs to a Docker host: run the agent with --docker"
+	case !host && snap.Host != nil:
+		return "this token belongs to a Kubernetes cluster, not a Docker host"
+	case host && (snap.Cluster.KubernetesVersion != "" || len(snap.Cluster.Nodes) > 0):
+		return "a Docker host's snapshot can't contain Kubernetes data"
+	case host && snap.Host.EngineID == "":
+		return "a Docker host's snapshot needs the engine ID"
+	}
+	for _, wl := range snap.Workloads {
+		docker := wl.Kind == snapshot.KindCompose || wl.Kind == snapshot.KindContainer
+		if host != docker {
+			if host {
+				return fmt.Sprintf("a Docker host can't report a %q workload", wl.Kind)
+			}
+			return fmt.Sprintf("a Kubernetes cluster can't report a %q workload", wl.Kind)
+		}
+	}
+	return ""
+}
+
+func (s *Server) ingestGap() time.Duration {
+	if s.IngestMinGap == 0 {
+		return 30 * time.Second
+	}
+	return s.IngestMinGap
+}
+
+// pushGate accepts one push per source per gap and counts the refused ones (shown in the source's status).
+type pushGate struct {
+	mu      sync.Mutex
+	last    map[int64]time.Time
+	refused map[int64]*refusedPushes
+}
+
+type refusedPushes struct {
+	Count int       // since First
+	First time.Time // the first refusal after a quiet hour
+	Last  time.Time
+}
+
+// reserve claims the source's next push slot at now. wait > 0 = refused (try again after wait);
+// otherwise call release if the push isn't accepted after all.
+func (g *pushGate) reserve(id int64, gap time.Duration, now time.Time) (release func(), wait time.Duration) {
+	if gap < 0 {
+		return func() {}, 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.last == nil {
+		g.last, g.refused = map[int64]time.Time{}, map[int64]*refusedPushes{}
+	}
+	prev, had := g.last[id]
+	if had && now.Sub(prev) < gap {
+		rp := g.refused[id]
+		if rp == nil || now.Sub(rp.Last) > time.Hour {
+			rp = &refusedPushes{First: now}
+			g.refused[id] = rp
+		}
+		rp.Count++
+		rp.Last = now
+		return nil, gap - now.Sub(prev)
+	}
+	g.last[id] = now
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.last[id].Equal(now) {
+			if had {
+				g.last[id] = prev
+			} else {
+				delete(g.last, id)
+			}
+		}
+	}, 0
+}
+
+// recentRefusals: the source's refused pushes if the last one was within the hour (nil = none).
+func (g *pushGate) recentRefusals(id int64, now time.Time) *refusedPushes {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if rp := g.refused[id]; rp != nil && now.Sub(rp.Last) <= time.Hour {
+		c := *rp
+		return &c
+	}
+	return nil
 }
 
 var errTooLarge = errors.New("decompressed body too large")
@@ -336,11 +459,34 @@ func (l *limitReader) Read(p []byte) (int, error) {
 
 type clusterJSON struct {
 	Name              string     `json:"name"`
+	Kind              string     `json:"kind"` // cluster | host
 	Stage             string     `json:"stage"`
 	Tenant            string     `json:"tenant"`
 	KubernetesVersion string     `json:"kubernetesVersion"`
 	AgentVersion      string     `json:"agentVersion"`
 	LastSeenAt        *time.Time `json:"lastSeenAt"`
+	// Host: a Docker host's engine and OS (milestone 16).
+	Host *hostJSON `json:"host,omitempty"`
+	// Events: the agent pushes on changes (else it only polls every interval).
+	Events bool `json:"events"`
+	// OtherEngineAt: a push from a second Docker engine with this host's token was refused (within the hour).
+	OtherEngineAt *time.Time `json:"otherEngineAt,omitempty"`
+	// RefusedPushes: pushes refused for coming too often within the last hour (nil = none).
+	RefusedPushes *refusedJSON `json:"refusedPushes,omitempty"`
+}
+
+type hostJSON struct {
+	EngineVersion   string `json:"engineVersion"`
+	EnginePlatform  string `json:"enginePlatform,omitempty"`
+	OperatingSystem string `json:"operatingSystem"`
+	OSVersion       string `json:"osVersion,omitempty"`
+	KernelVersion   string `json:"kernelVersion,omitempty"`
+	Architecture    string `json:"architecture"`
+}
+
+type refusedJSON struct {
+	Count int       `json:"count"`
+	Last  time.Time `json:"last"`
 }
 
 func (s *Server) listClusters(w http.ResponseWriter, r *http.Request) {
@@ -351,7 +497,7 @@ func (s *Server) listClusters(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []clusterJSON{}
 	for i := range cs {
-		out = append(out, toClusterJSON(&cs[i]))
+		out = append(out, s.clusterStatus(&cs[i]))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

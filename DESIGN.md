@@ -770,12 +770,16 @@ image (or the one that does is rejected).
   a `compose up` of 20 containers one push. Never deltas (full snapshots stay idempotent; a lost push doesn't
   matter). The 15-minute push stays as heartbeat (stale detection, missed events). A broken stream = polling +
   reconnect with backoff; the source's status shows "live" or "polling only". Kubernetes: milestone 16.1.
-- **Server-side ingest limit** per source (1 push per 30 s, 429 + `Retry-After`; the agent backs off on 429),
-  a warning in the source's status when it keeps being hit — the agent's limit alone doesn't stop a buggy agent
+- **Server-side ingest limit** per source (1 accepted push per 30 s, 429 + `Retry-After`; the agent honours
+  it; a push the server refuses or fails doesn't use up the slot; in memory only), refused pushes of the last
+  hour shown in the source's status — the agent's limit alone doesn't stop a buggy agent
   or a leaked token.
-- **Token on two machines**: the server stores the first engine ID (`/info` `ID`) a host reports; a different
-  one = clear status "this token is used by two Docker engines — rotate one" (otherwise containers would flap
-  in History). Clusters get the same with the `kube-system` UID in 16.1.
+- **Token on two machines**: the server stores the first engine ID (`/info` `ID`) a host reports. A different
+  engine's push is **refused (409)** while the known engine pushed within the last hour (`store.EngineTakeover`)
+  and shown in the host's status ("another Docker engine uses this token") — otherwise containers would flap
+  in History. After an hour of silence from the known engine (Docker reinstalled, machine replaced) the new one
+  takes over (history event `engine_replaced`); a token rotation clears the binding. Clusters get the same with
+  the `kube-system` UID in 16.1.
 - **Platform version**: `docker-engine` and the OS (ubuntu, debian, rhel, rocky-linux, almalinux, amazon-linux,
   alpine; verified endoflife.date slugs) are `source: host` catalog components — policies, scoring, drift,
   digest unchanged; no Claude summaries for OS components; an OS not on the list is shown, not scored. OS EOL =

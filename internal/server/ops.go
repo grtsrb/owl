@@ -316,7 +316,7 @@ func (s *Server) importCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, hash, prefix := auth.NewToken()
-	cl, err := s.Store.ImportCluster(r.Context(), store.ClusterImport{Name: c.Name, Stage: c.Stage, Tenant: c.Tenant,
+	cl, err := s.Store.ImportCluster(r.Context(), store.ClusterImport{Name: c.Name, Kind: store.SourceKind(c.Kind), Stage: c.Stage, Tenant: c.Tenant,
 		CreatedAt: ex.CreatedAt, KubernetesVersion: c.KubernetesVersion, AgentVersion: c.AgentVersion,
 		Images: ex.Images, Changes: ex.Changes}, hash, prefix)
 	if err != nil {

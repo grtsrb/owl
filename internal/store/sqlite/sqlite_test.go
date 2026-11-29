@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -222,7 +224,7 @@ func TestMigrationRegistryLogins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := len(migrations) - 1 // the schema just before registry_logins
+	n := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "CREATE TABLE registry_logins") }) // just before it
 	for i := range n {
 		if _, err := raw.Exec(migrations[i]); err != nil {
 			t.Fatal(i, err)
@@ -278,5 +280,72 @@ func TestMigrationRegistryLogins(t *testing.T) {
 	}
 	if ls2, _ := db.ListRegistryLogins(ctx); len(ls2) != 1 || len(ls2[0].Scopes) != 1 {
 		t.Errorf("a refused add must leave nothing behind: %+v", ls2)
+	}
+}
+
+// A host's token belongs to the first Docker engine that pushes: a second one is refused while the first
+// still pushes, takes over once the first has been quiet for EngineTakeover, and engine/OS upgrades are
+// history events.
+func TestHostEngine(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	h, err := db.CreateSource(ctx, store.NewSource{Name: "aws-gitlab", Kind: store.KindHost, Stage: store.StageLive, Tenant: "DevOps"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateSource(ctx, store.NewSource{Name: "x", Kind: "vm", Stage: store.StageLive, Tenant: "DevOps"}); !errors.Is(err, store.ErrInvalid) {
+		t.Errorf("kind vm: %v", err)
+	}
+	sn := func(engine, version, os string) *snapshot.Snapshot {
+		return &snapshot.Snapshot{SchemaVersion: 1, Host: &snapshot.Host{EngineID: engine, EngineVersion: version, OperatingSystem: os, Architecture: "aarch64"},
+			Workloads: []snapshot.Workload{{Kind: snapshot.KindCompose, Namespace: "gitlab", Name: "web", DesiredReplicas: 1,
+				Containers: []snapshot.Container{{Name: "web", Image: "gitlab/gitlab-ce:17.5.1-ce.0"}}}}}
+	}
+	if _, err := db.Ingest(ctx, h.ID, sn("A", "27.5.1", "Ubuntu 22.04.5 LTS")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Ingest(ctx, h.ID, sn("B", "27.5.1", "Ubuntu 22.04.5 LTS")); !errors.Is(err, store.ErrOtherEngine) {
+		t.Fatalf("second engine: %v", err)
+	}
+	if c, _ := db.GetCluster(ctx, "aws-gitlab"); c.OtherEngineID != "B" || c.OtherEngineAt == nil || c.EngineID != "A" {
+		t.Errorf("conflict not recorded: %+v", c)
+	}
+	res, err := db.Ingest(ctx, h.ID, sn("A", "29.10.1", "Ubuntu 24.04.1 LTS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[store.ChangeType]string{}
+	for _, c := range res.Changes {
+		got[c.Type] = c.OldValue + "->" + c.NewValue
+	}
+	if got[store.ChangeEngineVersion] != "27.5.1->29.10.1" || got[store.ChangeOSVersion] != "Ubuntu 22.04.5 LTS->Ubuntu 24.04.1 LTS" {
+		t.Errorf("changes: %v", got)
+	}
+	if _, ok := got[store.ChangeK8sVersion]; ok {
+		t.Errorf("a host has no Kubernetes version: %v", got)
+	}
+
+	// The known engine went quiet (Docker reinstalled): the new one takes over.
+	if _, err := db.db.ExecContext(ctx, "UPDATE clusters SET last_seen_at=? WHERE id=?",
+		now().Add(-store.EngineTakeover-time.Minute).Format(ts), h.ID); err != nil {
+		t.Fatal(err)
+	}
+	res, err = db.Ingest(ctx, h.ID, sn("B", "29.10.1", "Ubuntu 24.04.1 LTS"))
+	if err != nil {
+		t.Fatalf("takeover: %v", err)
+	}
+	if len(res.Changes) != 1 || res.Changes[0].Type != store.ChangeEngineReplaced {
+		t.Errorf("takeover changes: %+v", res.Changes)
+	}
+	if c, _ := db.GetCluster(ctx, "aws-gitlab"); c.EngineID != "B" || c.OtherEngineID != "" || c.NodeArch != "arm64" {
+		t.Errorf("after takeover: %+v", c)
+	}
+	// Existing clusters keep kind cluster.
+	if c, _ := db.CreateCluster(ctx, "it-aws-prod", store.StageLive, "IT"); c.Kind != store.KindCluster {
+		t.Errorf("kind = %q", c.Kind)
 	}
 }
