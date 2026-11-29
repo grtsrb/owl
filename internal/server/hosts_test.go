@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,4 +218,52 @@ func pushResp(t *testing.T, url, token string, s *snapshot.Snapshot) *http.Respo
 	}
 	resp.Body.Close()
 	return resp
+}
+
+// An image only Docker hosts run, with a Docker Hub name that Docker Hub refuses anonymously, is most likely
+// built on the host (the containerd image store gives it a digest anyway): said so, Add login still offered.
+// The same answer for an image a cluster runs stays a plain auth failure.
+func TestHostLocalImageOnDockerHub(t *testing.T) {
+	srv, db, s, ft := setupVulns(t)
+	ctx := context.Background()
+	ft.mu.Lock()
+	ft.password = map[string]string{"sentry-self-hosted-local": "x", "acme/private": "x"}
+	ft.mu.Unlock()
+	h, _ := db.CreateSource(ctx, store.NewSource{Name: "hz-sentry", Kind: store.KindHost, Stage: store.StageLive, Tenant: "DevOps"})
+	tok, hash, prefix := auth.NewToken()
+	_ = db.AddToken(ctx, h.ID, hash, prefix)
+	sn := hostSnap("e1", nil)
+	for _, w := range []struct{ name, image, id string }{
+		{"web", "sentry-self-hosted-local", "sentry-self-hosted-local@" + digestOf("e")},
+		{"tool", "acme/private:1", "acme/private@" + digestOf("f")},
+	} {
+		sn.Workloads = append(sn.Workloads, snapshot.Workload{Kind: snapshot.KindCompose, Namespace: "sentry", Name: w.name, DesiredReplicas: 1,
+			Containers: []snapshot.Container{{Name: w.name, Image: w.image}},
+			Running:    []snapshot.RunningImage{{Container: w.name, Image: w.image, ImageID: w.id, Pods: 1, Ready: 1}}})
+	}
+	if code := push(t, srv.URL, tok, sn); code != http.StatusAccepted {
+		t.Fatalf("host push: %d", code)
+	}
+	// The cluster runs acme/private too: not "host only".
+	cl, _ := db.GetCluster(ctx, "it-hetzner")
+	ctok, chash, cprefix := auth.NewToken()
+	_ = db.AddToken(ctx, cl.ID, chash, cprefix)
+	csn := snap("v1.33.6+k3s1", nil)
+	csn.Cluster.Nodes = []snapshot.Node{{Name: "n1", Architecture: "arm64"}}
+	csn.Workloads = []snapshot.Workload{{Kind: "Deployment", Namespace: "x", Name: "tool", DesiredReplicas: 1,
+		Containers: []snapshot.Container{{Name: "tool", Image: "acme/private:1"}},
+		Running:    []snapshot.RunningImage{{Container: "tool", Image: "acme/private:1", ImageID: "acme/private@" + digestOf("f"), Pods: 1, Ready: 1}}}}
+	if code := push(t, srv.URL, ctok, csn); code != http.StatusAccepted {
+		t.Fatalf("cluster push: %d", code)
+	}
+	waitScans(t, s, 4)
+	by := images(t, srv.URL)
+	local := by[digestOf("e")]
+	if local == nil || !strings.Contains(fmt.Sprint(local["error"]), "built on the host") || local["needsLogin"] != true {
+		t.Errorf("host-local image: %v", local)
+	}
+	shared := by[digestOf("f")]
+	if shared == nil || strings.Contains(fmt.Sprint(shared["error"]), "built on the host") || !strings.Contains(fmt.Sprint(shared["error"]), "auth failed") {
+		t.Errorf("image a cluster runs too: %v", shared)
+	}
 }

@@ -7,7 +7,7 @@ K3S_it-hetzner  := v1.36.4-k3s1
 K3S_it-aws-test := v1.35.0-k3s1
 K3S_it-aws-prod := v1.33.6-k3s1
 
-.PHONY: ui ui-dev docs build cli test lint image image-push dev-up dev-down seed agent-print catalog-check agent-deploy stack-up stack-down mattermost-up mattermost-down gitlab-up gitlab-down ziti-up ziti-case ziti-down
+.PHONY: ui ui-dev docs build cli test lint image image-push dev-up dev-down seed agent-print catalog-check agent-deploy stack-up stack-down mattermost-up mattermost-down gitlab-up gitlab-down ziti-up ziti-case ziti-down hosts-up hosts-down
 
 ## Web UI (web/). `make build` embeds whatever is in web/dist; run `make ui` first for the real UI.
 ui:
@@ -94,6 +94,13 @@ mattermost-up:
 mattermost-down:
 	docker rm -f -v owl-mattermost
 	rm -f dev/.mattermost.env
+
+## Dev Docker hosts (milestone 16): dind "hosts" with the real host Compose file + this machine's Docker. After stack-up.
+hosts-up:
+	dev/hosts.sh up
+
+hosts-down:
+	dev/hosts.sh down
 
 gitlab-up:
 	dev/gitlab.sh up
