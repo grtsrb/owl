@@ -36,6 +36,25 @@ cluster; deleting needs it to be unused.
 
 > **Why:** environments don't all run the same things, and different teams move at different speeds. Comparing only clusters of the same tenant, along the promotion path you define, keeps drift about real promotion problems instead of differences between teams. Names can't change because the change history and exports refer to them.
 
+### Docker hosts
+
+A **host** is a plain Docker / Compose machine with Owl's host agent on it (see
+[Installation](install.md#4b-connect-a-docker-host)). It has a name, stage and tenant like a cluster, shows up
+everywhere clusters do (with a host icon), takes part in drift within its tenant — a staging host against a
+live cluster, handy while moving things to Kubernetes — and stays a host: the kind is fixed when it's added
+(moving a host to Kubernetes = add the cluster, delete the host later).
+
+On a host, a **Compose service** is a workload (its namespace is the Compose project; its containers are the
+"pods", so `--scale` is just replicas and recreating a container is no change), and a **container started
+without Compose** is a workload of its own. Stopped containers count like a Deployment scaled to 0;
+`docker compose run` one-offs are skipped.
+
+The host agent pushes **right after a change** (a container started, stopped or recreated, an image pulled or
+tagged), at most once a minute, plus every 15 minutes as a heartbeat. The host's status says **live** while it
+follows Docker's events, **polling only** if it can't (then it reports every 15 minutes).
+
+> **Why:** many services still run on plain Docker, some on purpose. Treating a host like a small cluster keeps one inventory, one scoring and one drift view while they're migrated. Pushing on changes means an upgrade shows up in a minute, not at the next poll; the full snapshot is still sent every time, so a missed event fixes itself.
+
 ## Workloads, images and instances
 
 The agent reports every top-level **workload**: Deployments, StatefulSets, DaemonSets, CronJobs,
@@ -57,7 +76,12 @@ An **instance** is one component at one version in one place (cluster + namespac
 container). A component's level is the worst level of its instances.
 
 Kubernetes, RKE2 and k3s are special: their version comes from the cluster's nodes
-(`kubeletVersion`, e.g. `v1.30.4+rke2r1`), not from an image.
+(`kubeletVersion`, e.g. `v1.30.4+rke2r1`), not from an image. On a Docker host, **Docker Engine** and the
+**OS** (Ubuntu, Debian, RHEL, Rocky, Alma, Amazon Linux, Alpine) come from the engine the same way. Docker
+Engine is scored only for Docker's own builds (`docker-ce`): a distribution's package (Ubuntu's `docker.io`)
+gets security fixes backported by the distribution, so it follows the OS's support and the host says so.
+Docker Desktop / OrbStack (development machines) and Docker running inside a container (dind — the OS is the
+container's) are listed, not scored.
 
 > **Why:** the pod template says what *should* run and is there even when a workload is scaled to 0; the pods say what *does* run, so a rollout that is stuck halfway — or never started — is visible, and a vulnerable version that still serves traffic doesn't look fixed just because the YAML changed. The agent sends a complete snapshot every time, so a missed report fixes itself with the next one.
 
@@ -135,6 +159,11 @@ component page). A per-component policy overrides the global one. A **pin is per
 global policy it would make one version (say 1.30) the target of Redis, Postgres and CoreDNS alike, so
 the API refuses it, and a global pin stored by an older Owl is ignored with a note (the default applies).
 
+**A policy never targets an end-of-life line**: when `n-1` (or `n-2`, or the `lts-or-n-1` fallback) lands on
+a line that's already EOL, the target is the closest newer line that's still supported, and the target's
+note says so. Docker, for example, supports only its newest major: `lts-or-n-1` would otherwise point at
+Docker 28, which has been EOL since May 2026. A `pin:` is never moved — it's your explicit choice.
+
 Changing a policy only changes targets: the report is computed on every read, so levels, actions and
 drift follow at once. Policies move "lines behind" (High / Medium / Low), never Critical — that comes from
 advisories, end of life and retired projects — so a change doesn't trigger Critical alerts. With
@@ -203,6 +232,16 @@ or not started), that version is scored with the same rules, and the instance ge
 levels. Its reasons are added as "pods still run 1.33.6: release line 1.33 is end-of-life …". A newer
 version in the pods never lowers the level, and the version shown, the target distance and drift stay the
 template's.
+
+**Three rules found on Docker hosts** (they apply wherever the situation occurs):
+
+- **OS versions have no patch level**: Docker reports the OS release (`24.04`, `12`, `2023`), never the point
+  release, so an OS on a supported line is ✅ — Owl never says "patch to 24.04.3"; that's `apt upgrade`, and
+  Owl can't see whether it ran. End of life, end of life soon and lines behind still apply.
+- **LTS releases count alone**: when the target and the running line are both LTS, only LTS lines count —
+  Ubuntu 24.04 against target 26.04 is "1 LTS release behind", not "4 release lines" (interim releases like
+  24.10 and 25.04 are 9-month releases nobody runs on servers). Same for HAProxy, Prometheus and cert-manager.
+- **A target is never an end-of-life line** — see [Version policies](#version-policies-and-targets).
 
 Every level comes with its reasons, e.g. "release line 1.33 is EOL since 2026-06-28", or "5 release lines
 behind target 9.4.9 (lts-or-n-1); 8.19 supported until 2027-07-15" for Elasticsearch 8.19 while 9.x moves on.

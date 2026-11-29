@@ -23,8 +23,9 @@ GitOps (Argo/Flux) parked by the user — DESIGN.md "Later". v2 agreed 2026-11-2
 14 slim agent image (done: `-tags owlagent`, Dockerfile `--target agent`) → 15 server-side Trivy image
 scanning (done: `internal/scan`, Vulnerabilities page) → 15.1 registry logins in the UI (Settings → Registries,
 `OWL_SECRET_KEY`) → 15.2 add a login where the scan fails (done: logins reusable
-across prefixes, Add login dialog, Test checks read access, dev GitLab + OpenZiti) → 16 Docker hosts (designed
-2026-11-29, branch m16-docker-hosts, event-triggered pushes) → 16.1 same for clusters → 17 software without Docker.
+across prefixes, Add login dialog, Test checks read access, dev GitLab + OpenZiti) → 16 Docker hosts (built on branch
+m16-docker-hosts: `owl agent --docker` behind socket-proxy, event-triggered pushes, host scoring) → 16.1 event pushes
+for clusters → 17 software without Docker.
 Keep this file's commands and
 layout in sync as milestones land.
 
@@ -49,6 +50,8 @@ make mattermost-up          # optional throwaway Mattermost + webhook (dev/.matt
 make mattermost-down
 make gitlab-up              # optional dev GitLab CE + registry (gitlab.owl.test / registry.owl.test), after make stack-up
 make gitlab-down
+make hosts-up               # dev Docker hosts (dind, real deploy/host/compose.yaml) + this machine's Docker; after stack-up
+make hosts-down
 make ziti-up [MODE=router]  # optional, after gitlab-up: Owl reaches the dev GitLab only through OpenZiti
 make ziti-case CASE=no-login-host|host-down|ok   # break it on purpose; make ziti-down = direct again
 make image-push REGISTRY=registry.gitlab.example.com/devops VERSION=0.9.0   # owl + owl-agent, amd64+arm64
@@ -79,7 +82,19 @@ make dev-down
   saved token is never sent to an `OWL_SERVER` other than the saved one. `cmd/owl/auth.go`
   parses the sign-in env (`OWL_PUBLIC_URL`, `OWL_TRUSTED_PROXIES`, Google, SMTP).
 - `internal/snapshot` — **wire contract** agent → server. Contains no cluster identity (server derives
-  it from the token). Bump `SchemaVersion` on breaking changes.
+  it from the token). Bump `SchemaVersion` on breaking changes. A Docker host's snapshot (milestone 16) has
+  `Host` (engine, OS, arch, engine ID) and workloads of kind `compose`/`container`; `Events` = the agent
+  pushes on changes. The server's `shapeError` refuses a snapshot that doesn't fit the token's kind.
+- Docker hosts (milestone 16): a `clusters` row with `kind` = `host` (fixed at creation, `store.NewSource` /
+  `CreateSource`). `internal/agent/docker.go` — `DockerCollector` (stdlib HTTP to the socket proxy only:
+  `DOCKER_HOST` must be `tcp://`; no Docker SDK — `TestBuildDeps`), `Watch` follows `/events` and signals;
+  `Agent.Run` debounces (10 s quiet / 60 s max / 60 s gap) with the interval as heartbeat; honours 429
+  `Retry-After`. `deploy/host/compose.yaml` (embedded, public `GET /api/v1/agent/host-compose`;
+  `deploy/embed_test.go` pins the proxy allowlist + hardening). Server: `pushGate` (1 accepted push per source
+  per 30 s, `IngestMinGap`, tests use -1), `store.ErrOtherEngine` (409: a second engine while the known one
+  pushed within `EngineTakeover`; rotate clears it). Scoring: `catalog.HostVersions` (docker-engine only for
+  `UpstreamEngine` builds; OS components `source: host`, `NoPatch`), report `LTSLines`, policy never targets
+  an EOL line. `dev/hosts.sh`.
 - `internal/agent` — `Collector` lists workloads/pods/nodes and resolves pod ownership to the
   top-level workload (Pod→ReplicaSet→Deployment, Pod→Job→CronJob; pods owned by unknown kinds, e.g.
   operator CRDs, are grouped under that owner). Workload *templates* give the intended image (so

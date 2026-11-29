@@ -13,7 +13,7 @@ The UI uses exactly this API, so anything the UI does can be scripted. The TypeS
 | **session** | the `owl_session` cookie (`__Host-owl_session` over HTTPS) from signing in | every endpoint below; admin-only ones are marked 🔒 |
 | **API token** | `Authorization: Bearer owl_pat_…` ([personal API token](cli.md#personal-api-tokens)) | like a session of its owner, with the limits below |
 | **agent** | `Authorization: Bearer <agent token>` | `POST /snapshots` only |
-| none | — | `/healthz`, `GET /agent/manifest` and the sign-in endpoints (`/auth/…` below) |
+| none | — | `/healthz`, `GET /agent/manifest`, `GET /agent/host-compose` and the sign-in endpoints (`/auth/…` below) |
 
 - Without a valid session: `401`. Signed in as a viewer on an admin endpoint: `403`.
 - **Writes must come from Owl's own pages**: a browser request with `Sec-Fetch-Site` other than
@@ -148,6 +148,7 @@ All under `/api/v1/auth/` except the two Google redirects.
 | `GET /catalog/overrides` | `[{repository, kind, component, updatedAt, recognizedAs}]` — `recognizedAs`: the component the catalog itself now recognizes the repository as (a `map` then no longer applies; `inhouse`/`ignore` still do) |
 | `GET /settings` | `{serverURL, agentImage}` |
 | `GET /agent/manifest` | `agent.yaml` (YAML, download) with the configured agent image. Contains no secrets. |
+| `GET /agent/host-compose` | the Docker host agent's `compose.yaml` (socket-proxy + agent) with the configured agent image. No secrets (the token goes in `.env`). |
 
 Drift entries: `{kind: pending_promotion | anomaly | only_in, text, tenant, clusters}`.
 Levels: `critical`, `high`, `medium`, `low`, `unknown`, `ok`.
@@ -192,7 +193,12 @@ returned. A login is used for one or more prefixes (`scopes`).
 |---|---|
 | `POST /snapshots` | Agent token. Body: a snapshot as the agent sends it (see `owl agent --print`), optionally `Content-Encoding: gzip`. `schemaVersion` must match the server's (currently `1`). Returns `202 {cluster, changes}`. |
 
-The snapshot carries no cluster identity — the server derives it from the token.
+The snapshot carries no cluster identity — the server derives it from the token. A Docker host's snapshot
+has a `host` block (engine version and platform, OS, kernel, architecture, engine ID) and workloads of kind
+`compose` / `container`; a cluster's has Kubernetes data. A snapshot that doesn't fit the token's kind is
+refused (`400`). Other answers: `429` + `Retry-After` — more than one push per 30 s for this cluster or host;
+`409` — a host's token used by a second Docker engine while the first is active (rotate the token, or give
+the other machine its own host).
 
 ## Policies 🔒
 
@@ -207,13 +213,20 @@ Policies: `lts-or-n-1`, `lts`, `latest`, `n-1`, `n-2` (any `n-<0..10>`), `pin:<v
 
 | Endpoint | Body / result |
 |---|---|
-| `POST /clusters` | `{name, stage, tenant}` → `201 {cluster, token}` — the token is returned **only here** |
-| `PATCH /clusters/{name}` | `{stage, tenant}` → cluster |
+| `POST /clusters` | `{name, stage, tenant, kind?}` → `201 {cluster, token}` — the token is returned **only here**; `kind`: `cluster` (default) or `host` (a Docker host), fixed afterwards |
+| `PATCH /clusters/{name}` | `{stage, tenant}` → cluster (a `kind` is refused: it can't change) |
 | `POST /clusters/{name}/rotate-token` | → `{cluster, token}`; old tokens revoked immediately |
 | `DELETE /clusters/{name}` | → `{deleted}`; removes all its data, revokes its tokens permanently |
 | `GET /clusters/{name}/export` | JSON download `{format: "owl/cluster-export", version: 1, cluster, createdAt, images, changes}` |
 | `POST /clusters/import` | body: an export (`application/json`, ≤ 64 MiB) → `201 {cluster, token}` |
 
+
+A cluster in `GET /clusters` (signed in) has `kind`, and for a host `host: {engineVersion, enginePlatform,
+operatingSystem, osVersion, kernelVersion, architecture, engineNote?, osNote?}` (a note says why that part
+isn't scored), `events` (the agent pushes on changes), `otherEngineAt` (a second engine was refused within the
+hour) and `refusedPushes: {count, last}` (pushes refused for coming too often within the hour).
+`GET /agent/host-compose` (public, like `/agent/manifest`) is the host agent's Compose file with the
+configured agent image.
 ## Stages, tenants 🔒
 
 | Endpoint | Body |

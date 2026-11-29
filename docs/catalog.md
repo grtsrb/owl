@@ -11,6 +11,8 @@ UI extend it, and overrides tell Owl what to do with images neither knows.
 | `kubernetes` | Kubernetes *(from nodes)* | endoflife.date | OSV |
 | `rke2` | RKE2 *(from nodes)* | GitHub releases | OSV |
 | `k3s` | k3s *(from nodes)* | GitHub releases | OSV |
+| `docker-engine` | Docker Engine *(from a Docker host; Docker's own builds only)* | endoflife.date | GitHub |
+| `ubuntu`, `debian`, `rhel`, `rocky-linux`, `almalinux`, `amazon-linux`, `alpine-linux` | the host's OS *(from a Docker host)* | endoflife.date | none (keep packages updated) |
 | `ingress-nginx` | ingress-nginx controller | GitHub releases (`controller-` tags) | OSV |
 | `nginx` | nginx | endoflife.date | none published |
 | `haproxy` | HAProxy | endoflife.date | none published |
@@ -79,6 +81,10 @@ UI extend it, and overrides tell Owl what to do with images neither knows.
 | `csi-node-driver-registrar` | CSI node-driver-registrar | GitHub releases | none published |
 | `csi-livenessprobe` | CSI livenessprobe | GitHub releases | none published |
 | `csi-external-health-monitor` | CSI external-health-monitor | GitHub releases | none published |
+| `gitlab` | GitLab (`gitlab-ce`/`gitlab-ee`, tags `19.4.11-ce.0`) | endoflife.date | none published (on gitlab.com) |
+| `sentry` | Sentry self-hosted (sentry, relay, snuba, symbolicator — one release) | GitHub releases (monthly) | none published |
+| `rclone` | rclone | GitHub releases | GitHub |
+| `socket-proxy` | socket-proxy (wollomatic) — runs next to Owl's host agent | GitHub releases | GitHub |
 
 Images RKE2 or k3s ship themselves (`rancher/hardened-*`, `rancher/mirrored-*`) are listed under the
 component with `bundledWith` — see Settings → Catalog for the full image lists.

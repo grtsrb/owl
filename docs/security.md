@@ -68,11 +68,32 @@ What Owl can see, what it stores and sends, and how to run it safely.
 
 > **Why:** if Owl could connect into your clusters, a compromised Owl would be a way in. Pushing from a read-only agent means the server holds nothing that grants access to a cluster, and the agent can't read secrets or change anything even if its token leaks.
 
+## The Docker host agent
+
+- **Never touches the Docker socket.** The host's Compose file runs `socket-proxy` (pinned by digest) as the
+  only container with the socket; it answers only `GET` on `/version`, `/info`, `/containers/json`,
+  `/images/json` and `/events` (versioned paths, anchored), and only to the agent's container. Container
+  inspect (environment variables = passwords), logs, exec and every write are refused. The proxy runs
+  unprivileged (`65534:<docker group>`), read-only, all capabilities dropped, on an `internal` network.
+- The agent accepts only `DOCKER_HOST=tcp://…` (the proxy) — never a `unix://` socket — and uses no Docker SDK.
+- Sends only: Docker Engine version and platform, OS name and version, kernel, architecture, the engine's
+  ID, and per container its name, image, image digest, state and **only** the `com.docker.compose.project` /
+  `service` labels. **Never other labels** (they often hold secrets, e.g. Traefik basic-auth hashes), never
+  environment variables, mounts, ports or logs; only images that containers use.
+- **One token, one engine**: a host's token belongs to the first Docker engine that pushes with it. Pushes
+  from a second engine are refused (`409`) while the first is active, and the host shows a warning — a copied
+  `.env` can't make two machines' containers flip in History. After an hour of silence from the first
+  engine (Docker reinstalled) the new one takes over; rotating the token resets it.
+- The Compose file (`/api/v1/agent/host-compose`) is public like the agent manifest: it holds no secret
+  (the token is only in `.env`), so a host can `curl` it.
+
+> **Why:** the socket is root on the host. A read-only proxy with an exact allowlist keeps the agent's reach to "list what runs", even if the agent or its token is compromised.
+
 ## Tokens
 
 | Token | Where it lives | Protection |
 |---|---|---|
-| Agent token (per cluster) | the cluster's `owl-agent` Secret | Random, shown once, stored as a SHA-256 hash. Revocations are permanent, even across restores. |
+| Agent token (per cluster or host) | the cluster's `owl-agent` Secret, or the host's `.env` (0600) | Random, shown once, stored as a SHA-256 hash. Revocations are permanent, even across restores. |
 | Session cookie | the browser (`HttpOnly`, not readable by scripts) | Random, stored as a SHA-256 hash. See above. |
 | Personal API token (`owl_pat_…`) | your `~/.config/owl/config.yaml` (0600) or a CI variable | Random 256-bit, shown once, stored as a SHA-256 hash; never in backups and never restored. Read-only unless an admin chose read & write, and never more than its owner can do (a demoted admin's token only reads; disabling a user deletes their tokens). Reads like its owner; changes only what the CLI needs (clusters, backups, users — an allowlist, so new routes are closed to tokens by default); never gets sign-in links, passwords, sign-in settings or tokens. A password change revokes all the user's tokens. Expires after 30/90/365 days or never (owner's choice; email a week before). Revocable by its owner, any admin, or itself (`owl logout`). Writes are audited as "you (token: name)". |
 | Invite / reset link | an email or a message | Random, stored as a SHA-256 hash, works once, 72 h / 1 h. |
@@ -95,6 +116,9 @@ What Owl can see, what it stores and sends, and how to run it safely.
 - **Strict Content-Security-Policy** (`default-src 'self'`, no inline scripts, no third-party origins),
   `X-Frame-Options: DENY`, `nosniff`, `no-referrer`.
 - **Size limits** on every body; gzip bombs are caught (see [Configuration → Limits](configuration.md#limits)).
+- **Push limit**: each cluster or host gets at most one accepted push every 30 seconds (`429` with
+  `Retry-After` otherwise; refused pushes show in its status). Agents push on changes now, so the server
+  limits too — a buggy agent or a leaked token can't keep it busy diffing and scanning.
 - **Built-in docs** (`/api/v1/docs`) need sign-in like everything else. They're rendered when Owl is
   built, from Owl's own documentation; raw HTML in them is refused at build time, so a page can't carry
   scripts.

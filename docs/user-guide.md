@@ -92,16 +92,22 @@ exists.
 
 ## Clusters
 
-Every registered cluster with its stage, tenant, Kubernetes version and agent status:
-*waiting for the first report*, or when it last reported and how many workloads it has. Click one for
-its page.
+Every registered cluster and Docker host (host icon) with its stage, tenant and agent status: *waiting for
+the first report*, or when it last reported and how many workloads it has. A cluster shows its Kubernetes
+version; a host its Docker Engine and OS, each with its status — or *not scored* with the reason in a
+tooltip (Docker from the OS's packages, Docker Desktop/OrbStack, Docker in a container). Click one for its
+page.
 
 ## Cluster page
 
-- **Header** — Kubernetes/RKE2 version and EOL, last report, counts per level.
+- **Header** — Kubernetes/RKE2 version and EOL, last report, counts per level. A host: Docker Engine and OS
+  with their status, and whether its agent pushes on changes. A warning appears if a second Docker engine
+  uses the host's token, or if pushes are being refused for coming too often.
 - **Workloads** — every workload and container with image, version and level. Under the level: the
-  action and the reasons. Flags (with tooltips and a legend; the rollout flags list what each pod image runs): unpinned, scaled to 0, not rolled out, rollout in
-  progress, mapped, in-house, in-house (marked), unrecognized, ignored. Filter by level, search, page.
+  action and the reasons. Flags (with tooltips and a legend; the rollout flags list what each pod image runs): unpinned, scaled to 0, stopped (a host's
+  container that isn't running), not rolled out, rollout in progress, mapped, in-house, in-house (marked), unrecognized, ignored. Filter by level, search, page.
+  On a host the first column is the Compose project / service; a container started without Compose has
+  no project.
 - **Unrecognized images** — images Owl doesn't know, per repository. Admins can:
   - add it as a **New component** (see [Catalog](#catalog)) — for software Owl's catalog doesn't know,
   - **Map** to a component (e.g. your mirror `harbor.example.com/x/redis` → Redis),
@@ -169,7 +175,14 @@ tenants, Catalog and Version policy read-only, and don't see the admin-only sect
 - **Agent settings** — the agent image (e.g. `registry.example.com/team/owl-agent:0.7.0`) and the server URL
   agents should use. Until set, generated files contain placeholders and a warning.
 
-> **Why:** the agent token is stored only as a hash, so Owl can't show it again — if it's lost, rotate it. The token goes into a Secret file you download, not into a command, so it never lands in your shell history. Rotating cuts an agent off but keeps the cluster's history; deleting removes everything, which is why the export is offered first.
+- **Add host** — name, stage, tenant. You get the host's `.env` (server URL and token — shown only once),
+  a link to `compose.yaml`, and the commands to run on the host (see
+  [Installation](install.md#4b-connect-a-docker-host)). **Rotate token** for a host: put the new token in its
+  `.env` and run `docker compose up -d --force-recreate owl-agent`.
+- **Last report** — when the agent last pushed; for a host also **live** (it pushes on changes) or **polling
+  only**, **second engine** (another machine uses this token) and **pushing too often**.
+
+> **Why:** the agent token is stored only as a hash, so Owl can't show it again — if it's lost, rotate it. The token goes into a Secret or `.env` file you download, not into a command, so it never lands in your shell history. Rotating cuts an agent off but keeps the cluster's history; deleting removes everything, which is why the export is offered first.
 
 ### Stages & tenants
 
