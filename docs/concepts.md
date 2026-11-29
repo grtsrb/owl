@@ -292,7 +292,8 @@ in both:
 - **anomaly** — a later stage runs a *newer* version than an earlier one ("prod newer than staging"):
   something skipped the path,
 - **only in** — the component runs only in some of the tenant's clusters: information, not a problem
-  (environments don't all run the same things).
+  (environments don't all run the same things). Docker hosts are left out: each host has its own job, so
+  "GitLab not running in the SFTP host" would say nothing. Version drift between hosts still shows.
 
 When you select a subset of clusters in the UI, drift involving unselected clusters is hidden.
 

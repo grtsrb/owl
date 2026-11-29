@@ -843,6 +843,12 @@ image (or the one that does is rejected).
   installs; monthly lines → n-1 is strict, noted), `rclone`, `socket-proxy`; more from the Unrecognized list
   after running on real hosts. Plus the `source: host` components above (8 in all).
 - **Tenants**: as today (managed list, attached to hosts like clusters); the infra hosts use tenant DevOps.
+- **"Not running in …" (only_in) skips hosts** (agreed 2026-11-29, after seeing it live): a tenant's clusters
+  are usually one setup at different stages, so "runs in live, not in staging" can mean a forgotten deploy —
+  but each Docker host has its own job, so "GitLab not running in aws-sftp" was noise (8 of 13 notes in dev).
+  Hosts never count as missing, and a component that runs on hosts only gets no only_in note. Version drift
+  between hosts (staging → live, e.g. the two SFTP hosts) stays. Lost on purpose: a host losing a service
+  gets no note (its History shows the change).
 - **Adding hosts**: UI "Add host" → download the Compose file + a `.env` with the token, `docker compose up -d`;
   or `owl host add <name> --stage … --tenant … --env-file owl-agent.env` (token straight to a file, through the
   existing API-token path for `POST /clusters` with a kind). **Owl never deploys to hosts** and never holds SSH

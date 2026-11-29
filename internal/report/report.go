@@ -211,7 +211,8 @@ func stageNames(st []store.StageInfo) []string {
 // drift compares stages in their configured order, separately per tenant (IT's staging says nothing
 // about DS's prod): each cluster of a later stage against the newest version of the previous stage
 // present for that component, so partially promoted stages are reported per cluster. Clusters where
-// the component doesn't run are only an info entry — environments legitimately differ.
+// the component doesn't run are only an info entry — environments legitimately differ (Kubernetes
+// clusters only: Docker hosts each have their own job).
 func drift(insts []ScoredInstance, order map[string]int, clusters []store.Cluster) []Drift {
 	type clusterV struct {
 		cluster string
@@ -284,9 +285,20 @@ func drift(insts []ScoredInstance, order map[string]int, clusters []store.Cluste
 			}
 		}
 
+		// Only Kubernetes clusters count as missing: a tenant's clusters are usually one setup at different
+		// stages, while each Docker host has its own job (GitLab "not running in" the SFTP host says nothing).
+		// A component that runs on hosts only gets no note.
+		kind := map[string]store.SourceKind{}
+		for _, c := range clusters {
+			kind[c.Name] = c.Kind
+		}
+		inCluster := false
+		for name := range running {
+			inCluster = inCluster || kind[name] != store.KindHost
+		}
 		var missing []string
 		for _, c := range clusters {
-			if c.Tenant == tenant && c.LastSeenAt != nil && !running[c.Name] { // not reported yet = unknown, not missing
+			if inCluster && c.Kind != store.KindHost && c.Tenant == tenant && c.LastSeenAt != nil && !running[c.Name] { // not reported yet = unknown, not missing
 				missing = append(missing, c.Name)
 			}
 		}

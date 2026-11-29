@@ -70,6 +70,10 @@ if [[ $ZMODE == router ]]; then # a short-lived container with NET_ADMIN sets th
   docker run --rm --network container:owl-server --cap-add NET_ADMIN alpine:3.20 ip route add 100.64.0.0/10 via "$gw"
 fi
 until curl -sf 127.0.0.1:8080/healthz >/dev/null; do sleep 1; done
+# Dev Docker hosts (make hosts-up) reach the server at a fixed address on owl-hosts: rejoin after a recreate.
+if docker network inspect owl-hosts >/dev/null 2>&1; then
+  docker network connect --ip 172.31.90.2 owl-hosts owl-server 2>/dev/null || true
+fi
 echo "server: http://127.0.0.1:8080   mail: http://127.0.0.1:8025$([[ $ZMODE != direct ]] && echo "   registries via OpenZiti ($ZMODE)")"
 [[ -z ${OWL_MATTERMOST_WEBHOOK_URL:-} ]] || echo "notifications: Mattermost at http://127.0.0.1:8065 (Settings → Notifications to switch them on)"
 if [[ -z $(docker exec owl-server /owl db user list | awk 'NR>1') ]]; then
