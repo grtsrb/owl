@@ -55,7 +55,7 @@ What Owl can see, what it stores and sends, and how to run it safely.
 
 - **Read-only**: its ClusterRole allows only `get` and `list` on pods, nodes, deployments,
   statefulsets, daemonsets, replicasets, jobs and cronjobs. **No Secrets, no ConfigMaps, no write
-  verbs.** The role is defined once, in the agent manifest Owl serves (Settings → Clusters, or
+  verbs.** The role is defined once, in the agent manifest Owl serves (Settings → Clusters & hosts, or
   `/api/v1/agent/manifest`), and matches exactly what the agent reads.
 - **Push-only**: the agent connects out to the server. The server never connects into a cluster and
   never stores kubeconfigs.

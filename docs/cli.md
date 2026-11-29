@@ -126,7 +126,7 @@ owl cluster delete it-aws-prod                                     # asks; --yes
 ```
 
 - `-o text` (default) prints the token alone on stdout, so `token=$(owl cluster add …)` works;
-  `-o secret` prints the agent's Secret (server URL from Settings → Clusters); `-o json` both.
+  `-o secret` prints the agent's Secret (server URL from Settings → Clusters & hosts); `-o json` both.
 - Then install the agent: `kubectl apply -f https://owl.example.com/api/v1/agent/manifest`.
 
 ## Docker hosts (write token)
