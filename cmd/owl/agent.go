@@ -110,3 +110,9 @@ func envDuration(key string, def time.Duration) time.Duration {
 	}
 	return def
 }
+
+// agentUsage: the usage text for `owl agent` (the full and the agent builds, not the client).
+const agentUsage = `
+server-side commands:
+  agent        collect workload inventory from a cluster and push it to the server
+`

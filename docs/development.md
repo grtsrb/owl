@@ -100,7 +100,7 @@ Heavy components (Longhorn, Redpanda) are seeded scaled to 0 — Owl still count
 ## Build and test
 
 ```bash
-make build test lint            # bin/owl, go test ./..., go vet + gofmt check
+make build test lint            # bin/owl, go test ./..., go vet + gofmt + staticcheck (all three builds)
 go test -race ./...             # before merging
 go test ./internal/agent -run TestCollect -v
 make ui                         # build web/ into web/dist (embedded by the next make build)
