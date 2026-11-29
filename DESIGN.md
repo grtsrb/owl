@@ -541,7 +541,8 @@ Promotion drift across stages: "newer in staging, not yet in prod" and anomalies
 15.1 **Registry credentials in the UI** (agreed 2026-11-26): see below.
 15.2 **Add a login where the scan fails** (agreed 2026-11-28): see below; with a dev GitLab and dev OpenZiti.
 16. **Docker hosts** (detailed 2026-11-29): their images get scanning for free, because 15 exists by then.
-16.1 **Event-triggered pushes for clusters**, 17. **Software installed without Docker** (agreed 2026-11-29): see "Docker hosts".
+16.1 **Event-triggered pushes for clusters** (agreed 2026-11-29): see "Docker hosts".
+17. **Software installed without Docker** (detailed 2026-11-29): apt packages on Docker hosts, see "Docker hosts".
 Then, only if needed: scanning of host-only images (see "Docker hosts"). GuardDuty & co.: "Later".
 
 ### Slim agent image (milestone 14)
@@ -750,7 +751,7 @@ image (or the one that does is rejected).
 ## Docker hosts (agreed 2026-11-25, detailed 2026-11-29, milestone 16)
 - **What**: plain Docker / Compose hosts — their containers and images, plus Docker Engine and OS version.
   Many hosts are being migrated to k8s, some stay (e.g. an SFTP server with rclone, GitLab, self-hosted Sentry).
-  Containers on RKE2 nodes outside k8s: not now. Software installed without Docker (e.g. strongSwan): milestone 17.
+  Containers on RKE2 nodes outside k8s: not now. apt-installed software (e.g. strongSwan) on Docker hosts: milestone 17.
   Podman and Swarm: not supported (maybe later); a swarm node's containers are collected as plain containers.
 - **A source has a kind**: `cluster` | `host` — a `clusters` row with `kind`, fixed at creation (a host
   migrated to k8s = add the cluster, later delete the host; drift covers the overlap). Same name, stage, tenant,
@@ -902,12 +903,124 @@ image (or the one that does is rejected).
 - **Timing**: the host numbers (10 s quiet / 60 s max / 60 s gap / 15 min heartbeat; server 30 s gate).
 - Verified live on k3d: an image change was pushed 15 s later; scaling 1 → 2 → 1 pushed nothing.
 
-### Software installed without Docker (milestone 17)
-- E.g. strongSwan/swanctl on an IPsec host. Idea: an optional read-only bind mount of `/var/lib/dpkg/status`
-  (rpm later), the agent reports only packages that are catalog components, never the package list. A host
-  without Docker would need a way to run the agent (to be designed).
+### Software installed without Docker (milestone 17, agreed 2026-11-29)
+- **Scope**: apt packages on **Docker hosts** (every host the team runs has Docker) — no agent outside Docker
+  (a systemd install would be a second install/upgrade path to maintain). **Ubuntu / dpkg only** (no RHEL in
+  use; rpm would need SQLite or the `rpm` binary in the agent). Only user-installed apps that are catalog
+  components — no kernel / whole OS (see "Later"). First components: strongSwan, OpenSSH (`openssh-server`
+  only — the client is everywhere and the same `openssh` source package fixes both), OpenZiti (router,
+  controller, tunneler — from OpenZiti's apt repo, which their install docs set up), rclone. Software
+  installed without a package (rclone's `install.sh` copies a bare binary) is invisible — documented.
+- **Mount**: the generated Compose file always gives the agent container `/var/lib/dpkg:/host/dpkg:ro` — the
+  **directory**, because dpkg replaces `status` by rename and a file bind mount would keep the old inode; the
+  proxy gets nothing. No setting. A host without dpkg (Docker Desktop, dind) has an empty directory = no
+  packages. Existing hosts pick it up with the new Compose file. The source is `${DPKG_DIR:-/var/lib/dpkg}` (Docker
+  Desktop refuses paths it doesn't share — the dev Mac sets `DPKG_DIR`). `host.packageDB` = "dpkg" when the agent read
+  the file ("" = not mounted / no dpkg / older agent), so the UI can say why a host shows no packages.
+- **What the agent sends**: for each *watched* package dpkg lists as installed (`install ok installed`;
+  removed-but-config `rc` skipped): package name, `Source:` name (OSV keys Ubuntu advisories on the source
+  package: `openssh-server` → `openssh`) and version (`1:9.6p1-3ubuntu13.16`) — nothing else from the file
+  (no descriptions, maintainers, file lists), never the whole list. The **watched list** comes in the ingest
+  reply (already authenticated by the agent token; no new endpoint): the agent filters with it from its next
+  push on, so the first push after a start has no packages and the follow-up comes right after. Old agents
+  ignore it. Wire contract additive, `SchemaVersion` stays 1. The **server also drops** whatever it didn't ask for
+  (and entries that aren't valid dpkg names/versions) before storing — a modified agent can't get a host's whole
+  package list stored. The agent reads at most 64 MB of `status` and keeps at most 2000 watched names.
+- **Catalog**: new field `packages:` (installed package names) on a component; several packages of one
+  component (`strongswan`, `strongswan-swanctl`, `charon-systemd`) are one instance, version from the source
+  package (built together). Per package the catalog says **Ubuntu build** or **vendor build**; for a name
+  that can be either (rclone), a version without a Debian revision (no `-…`) is the vendor's `.deb`.
+  **Custom components** can list packages too (validated against Debian package-name rules — they go into
+  the watched list sent to agents).
+- **Scoring an Ubuntu build** (Ubuntu backports fixes — upstream lines/EOL would be false alarms, the same
+  reason distro Docker isn't scored): advisories from OSV `Ubuntu:<VERSION_ID>:LTS` (or `Ubuntu:25.10` for
+  interim releases) by source package, ranges matched **locally** with a dpkg version comparison (epoch,
+  `~`, revision; table-tested from Debian policy examples). `Ubuntu:Pro:*` ignored (no Pro in use). Only
+  `UBUNTU-CVE-…` entries count (they carry Ubuntu's priority; the matching `USN-…` notices are duplicates).
+  Level from **Ubuntu's priority**, not CVSS (it reflects Ubuntu's context and drives whether a fix ships):
+  critical/high with a fix → 🔴, medium → 🟡, low/negligible → 🟢; no fix yet → note ("no fix listed").
+  Action: "Update with apt: `apt install --only-upgrade <package>` (fixes CVE-…, in <version>) — then restart
+  the service". No matching advisory with a fix → ✅ "has Ubuntu's security fixes". No release lines/EOL for
+  the package (the OS component covers support: after standard support fixes move to Pro and the OS is 🔴
+  anyway), no Claude summaries (no upstream notes for a jump within Ubuntu's numbering). Checked 2026-11-29:
+  OSV has 25 strongSwan / 46 OpenSSH entries for 24.04, fixed versions in Ubuntu's numbering
+  (regreSSHion CVE-2024-6387: Ubuntu `high`, fixed in `1:9.6p1-3ubuntu13.3`).
+- **Built (step 4, 2026-11-29)**: catalog fields `packages:` + `ubuntu: <source package>` (Ubuntu builds it); a
+  component may be package-only (strongswan, openssh); a package belongs to one component; packages need `ubuntu`
+  or `github`. New built-ins `strongswan`, `openssh` (Ubuntu builds), `openziti` (router/controller/CLI images +
+  packages, openziti/ziti), `ziti-edge-tunnel` (openziti/ziti-tunnel-sdk-c); `rclone` gets its package. Build
+  decision (`inventory.HostPackages`, table-tested): a Debian revision on a component Ubuntu builds = Ubuntu build;
+  no revision + GitHub = vendor build; no revision, no GitHub = Ubuntu native. Several packages of one component =
+  one instance at the **lowest** version (a half-done upgrade counts as the older); a host that isn't Ubuntu, or a
+  package from another source package, is shown as Unknown with the reason (never "pin a version"). Ubuntu data:
+  **one OSV query per source package** for the whole `Ubuntu` ecosystem (every release), matched per host release
+  locally (`upstream.UbuntuAdvisoriesFor`, recorded fixtures for regreSSHion + strongSwan). Action kind `apt`
+  ("Update with apt: apt install --only-upgrade …", why = fixes + newest fixed version + "then restart the
+  service"). Packages never in drift or summaries. `make catalog-check` knows Ubuntu-only components. Live check
+  2026-11-29: today's 24.04 versions (openssh 13.20, strongswan 24.04.5, rclone 0.24.04.6) match **0** fixed
+  advisories; older ones match 33 / 20 / 3 (regreSSHion high among them).
+- **Built (step 5)**: **agent restart** — its first push doesn't know the watched list yet, so it says
+  `packagesPending` and the server keeps the host's last packages (otherwise every restart dropped them for a minute:
+  report flap, removed/added in History). **History**: package installed / removed / version changed
+  (`package_changed`, label "apt package") — only between two pushes that both read dpkg (a push without the mount
+  is "unknown", never "removed"). Known noise: when the catalog learns a package, hosts that already had it record
+  "added" once. **Custom components** may list `packages` (Debian names, ≤ 20) and `ubuntu` (source package); images
+  or packages required; GitHub optional only for Ubuntu-only packages; built-in packages win (like images), a package
+  claimed by another custom one is refused (409). Preview shows the Ubuntu CVE record count (hosts report a new
+  package only after it's in the catalog, so there's no "running" preview). **UI**: flags "apt · Ubuntu" /
+  "apt · vendor" (no "scaled to 0" for packages), host header "apt packages: N tracked / not visible" (tooltip: update
+  the Compose file), component page advisories per version + Ubuntu release, Settings → Catalog shows/edits packages,
+  Copy as YAML includes them.
+- **Review (2026-11-29, /code-review high: 10 findings, all fixed, each regression test verified to fail
+  without its fix)**: dpkg status = `<selection> <flag> <state>` — installed means flag `ok` + state `installed`,
+  any selection (a **held** package was dropped); the agent sends `host.watched` (the names it filtered with),
+  the server intersects it with its own list and History diffs only names watched on **both** pushes (a catalog
+  change wrote fake installs/removals), duplicate names collapse to the lowest version; ingest kicks the
+  upstream fetch when the packages changed even without a History entry (`IngestResult.PackagesChanged` —
+  first packages after the pending push were Unknown for up to 6 h); an unreadable database = **pending**, not
+  "no packages" (Critical resolved + re-alerted); a first empty watched list ends pending; reply limit sized
+  from `maxWatched`, refusal text cut at 1 KiB; component headline: when the worst instance's step is `apt`
+  it leads ("…; images: patch to …"), otherwise the why comes from an image step; OK with Ubuntu-unfixed CVEs
+  says "has every fix Ubuntu released; N CVEs Ubuntu hasn't fixed yet"; `api.ts` synced.
+- **Scoring a vendor build** (OpenZiti, rclone.org `.deb`): exactly like the component's image — GitHub
+  releases / advisories, lines, policies, summaries — with the version from the package.
+- **Known limitation**: Owl sees what's **installed**, not what runs — after an upgrade the old sshd runs
+  until restarted (unattended-upgrades often doesn't restart). Seeing it needs `/proc` (needrestart) — not
+  given to the agent; the action says "restart", the docs explain it.
+- **Push on change**: unattended-upgrades changes versions daily without a deploy. The host agent stats
+  `status` every 60 s (no file watcher) and signals the same debounced push as Docker events; the 15-minute
+  heartbeat stays.
+- **UI / History**: a package is a workload of kind `package`, Project column "apt", image column
+  `strongswan 5.9.13-2ubuntu4.24.04.5`; History records version changes. No Trivy scan (not an image). No
+  stage comparison (different machines with different jobs) — each host scored on its own, like engine/OS.
+- **Dev** (built differently than first planned, 2026-11-29): the dind hosts run Alpine, so an Ubuntu `status`
+  file there could only show "not scored". Instead `make hosts-up` adds **`hz-vpn`: Docker inside Ubuntu 24.04**
+  (`dev/ubuntu-host.Dockerfile`, cgroup-v2 nesting fix like docker:dind's entrypoint) whose own `/var/lib/dpkg` is
+  real — strongSwan and OpenSSH installed from the **release pocket** (24.04's original versions: OpenSSH before
+  the regreSSHion fix → Critical) plus rclone.org's 1.68.2 `.deb` (vendor build); normal sources restored, so
+  `apt install --only-upgrade openssh-server` inside it is a live demo (pushed ~40 s later, History
+  `package_changed`). OrbStack (dev-mac) accepts the default mount and reports no packages. Unit tests use
+  recorded OSV answers. Found in the live check: the agent reused a keep-alive connection exactly when Owl's
+  server (60 s ReadTimeout = idle timeout) closed it — every 60 s follow-up push failed once with EOF → agent
+  `IdleConnTimeout` 30 s; `info.Lines` was null for package-only components → component page crash → always `[]`.
+- **Verified 2026-11-29** (step 1, Ubuntu 24.04 containers): OpenZiti's repo has `openziti` (CLI),
+  `openziti-router`, `openziti-controller` (2.0.8, suite `debian`) and `ziti-edge-tunnel` (1.20.0, suite
+  `jammy` — the tunneler's repo line differs), versions **without** a Debian revision; rclone.org's `.deb` =
+  `1.76.0` (Maintainer Nick Craig-Wood) vs Ubuntu's `1.60.1+dfsg-3ubuntu0.24.04.6` — the "no revision = vendor"
+  rule holds; `install.sh` copies `/usr/bin/rclone` (invisible). dpkg **omits `Source:`** when it equals the
+  package name and may write `Source: name (version)` when the binary version differs — parser defaults to the
+  package name and strips the parenthesis. A directory mount sees `apt install` (status inode changed
+  2314662 → 2315251, the reader saw 92 → 107 packages).
+- **Build order** (one branch `m17-packages`, one review): (1) verify OpenZiti's apt package names + version
+  format, rclone `.deb` version format, and that the directory mount sees an `apt upgrade`; (2) dpkg parser +
+  version comparison; (3) wire, watched list in the ingest reply, Compose mount, change check; (4) catalog
+  `packages:` + OSV Ubuntu advisories + scoring; (5) UI, History, custom components; (6) dev hosts + docs.
 
 ## Later (TODO, parked by the user)
+- **Whole-host package scanning** (2026-11-29, M17 design): the agent would send the full dpkg list and Owl scans
+  it as an SBOM with Trivy (`trivy sbom`) — every package's CVEs, not only catalog components.
+- **Kernel / OS packages** (2026-11-29): `linux-image-*` gets dozens of Ubuntu CVEs a month and Livepatch changes
+  what "fixed" means — would drown the apps; pick up with whole-host scanning.
 - **Catalog batch 3** (parked 2026-11-20; confirm the list with the user before starting):
   data: MySQL/MariaDB, MongoDB, RabbitMQ, Kafka/Strimzi, OpenSearch, Memcached, etcd, CloudNativePG;
   policy: Kyverno, Gatekeeper, Trivy Operator, Falco; ops: Keycloak, KEDA, cluster-autoscaler, Rancher, Reloader.

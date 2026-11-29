@@ -179,6 +179,8 @@ const (
 	ChangeEngineVersion  ChangeType = "engine_version_changed"
 	ChangeOSVersion      ChangeType = "os_changed"
 	ChangeEngineReplaced ChangeType = "engine_replaced"
+	// ChangePackageVersion: an apt package's version changed (milestone 17; apt upgrade, unattended-upgrades).
+	ChangePackageVersion ChangeType = "package_changed"
 	// Milestone 16.1: a cluster's token now reports from another cluster (after EngineTakeover).
 	ChangeClusterReplaced ChangeType = "cluster_replaced"
 )
@@ -448,6 +450,9 @@ type NotifyDelta struct {
 type IngestResult struct {
 	Changes []Change
 	First   bool
+	// PackagesChanged: the host's reported apt packages (or whether it reads them) differ from the last push —
+	// even when nothing is recorded in History (packages seen for the first time): new components to fetch.
+	PackagesChanged bool
 }
 
 type Store interface {
@@ -512,7 +517,9 @@ type Store interface {
 	// A snapshot from a second Docker engine or cluster is refused with ErrOtherSource (and recorded).
 	Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapshot) (*IngestResult, error)
 	CurrentImages(ctx context.Context, clusterID int64) ([]ImageRow, error)
-	ListChanges(ctx context.Context, clusterName string, limit int) ([]Change, error)
+	// ListChanges: newest first. search (optional) matches the old/new value (image, version), workload,
+	// namespace or container, case-insensitively.
+	ListChanges(ctx context.Context, clusterName, search string, limit int) ([]Change, error)
 	// ChangesSince returns every cluster's changes at or after since, newest first (the weekly digest).
 	ChangesSince(ctx context.Context, since time.Time) ([]Change, error)
 	// AllChanges returns a cluster's full history, oldest first (for exports).

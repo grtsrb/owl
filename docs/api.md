@@ -136,9 +136,9 @@ All under `/api/v1/auth/` except the two Google redirects.
 |---|---|
 | `GET /clusters` | `[{name, stage, tenant, kubernetesVersion, agentVersion, lastSeenAt}]` |
 | `GET /clusters/{name}/images` | Current workloads/containers of one cluster (intended image, running images, replicas) |
-| `GET /changes?cluster=&limit=` | Change history, newest first. `cluster` optional; `limit` default 200, max 1000 |
+| `GET /changes?cluster=&q=&limit=` | Change history, newest first. `cluster` optional; `q` (≤ 200 characters) keeps changes whose old/new value, workload, namespace or container contains it, case-insensitively; `limit` default 200, max 1000. Apt packages: `kind: "package"`, `namespace: "apt"`, type `added` / `removed` / `package_changed`. |
 | `GET /inventory` | Components × clusters with instances, plus `unpinned`, `inHouse`, `unrecognized`, `ignored` lists. An instance has `bundledWith: rke2 \| k3s` when the cluster's distribution ships that image itself, `runningVersions` (other versions its pods still run, oldest first) and `notRolledOut: true` when no pod runs the template's image. |
-| `GET /report` | The scored report: `summary` (components per level), `components[]` with `level`, `target`, `upstream`, `instances[]` (each with `score` + reasons and `action`), `drift[]`, `action`; plus `policies`, `stages`, counts. `action.kind`: `none`, `patch`, `upgrade`, `update`, `plan`, `replace`, `pin`, `check`, `rollout`. `score.stillRunning` is set when an older version the pods still run decided the level (`score.templateLevel` is then the template version's own level). |
+| `GET /report` | The scored report: `summary` (components per level), `components[]` with `level`, `target`, `upstream`, `instances[]` (each with `score` + reasons and `action`), `drift[]`, `action`; plus `policies`, `stages`, counts. `action.kind`: `none`, `patch`, `upgrade`, `update`, `plan`, `replace`, `pin`, `check`, `rollout`, `apt` (Ubuntu's build of an apt package: take Ubuntu's security update). An apt package instance has `kind: "package"`, `namespace: "apt"`, `packageBuild` (`ubuntu` | `vendor`), `packageSource` and, for Ubuntu's build, `distro` (`Ubuntu:24.04:LTS`); its `version` is the full Debian version then. `score.stillRunning` is set when an older version the pods still run decided the level (`score.templateLevel` is then the template version's own level). |
 | `GET /components/{id}` | `component` (catalog entry), `inventory` (where it runs), `upstream` (lines, EOL, archived, …), `advisoriesByVersion[]`, `imageScans[]` (its images, as in `GET /vulns`), `trivyConfirmed[]` (advisory ids Trivy found in them too) |
 | `GET /upstream` | Upstream info for every component running in a cluster, and every custom one (release lines, latest stable, archived/retired, advisory source, fetch time, `stale`, errors) |
 | `GET /catalog` | The built-in catalog |
@@ -191,7 +191,7 @@ returned. A login is used for one or more prefixes (`scopes`).
 
 | Endpoint | |
 |---|---|
-| `POST /snapshots` | Agent token. Body: a snapshot as the agent sends it (see `owl agent --print`), optionally `Content-Encoding: gzip`. `schemaVersion` must match the server's (currently `1`). Returns `202 {cluster, changes}`. |
+| `POST /snapshots` | Agent token. Body: a snapshot as the agent sends it (see `owl agent --print`), optionally `Content-Encoding: gzip`. `schemaVersion` must match the server's (currently `1`). Returns `202 {cluster, changes}`; to a Docker host also `watchPackages` — the apt package names to report from the next push on. |
 
 The token decides which cluster or host a snapshot belongs to. A cluster's snapshot also carries `cluster.id`
 (the `kube-system` namespace UID) — only for the "one token, one cluster" check. A Docker host's snapshot
@@ -201,6 +201,12 @@ refused (`400`). Other answers: `429` + `Retry-After` — more than one push per
 `409` — a host's token used by a second Docker engine, or a cluster's token by a second cluster (its
 `cluster.id`, the `kube-system` namespace UID), while the first is active (rotate the token, or give the
 other machine or cluster its own entry).
+
+A host's `host` block may carry `packageDB: "dpkg"` (the agent reads the package database), `packages:
+[{name, source, version}]` — only names from `watchPackages`; the server drops any other —, `watched` (the names
+the agent looked for: History compares only packages watched on both pushes) and `packagesPending: true` (the
+agent hasn't received the list yet, or couldn't read the database this time: the server keeps the host's last
+packages).
 
 ## Policies 🔒
 
@@ -224,8 +230,8 @@ Policies: `lts-or-n-1`, `lts`, `latest`, `n-1`, `n-2` (any `n-<0..10>`), `pin:<v
 
 
 A cluster in `GET /clusters` (signed in) has `kind`, and for a host `host: {engineVersion, enginePlatform,
-operatingSystem, osVersion, kernelVersion, architecture, engineNote?, osNote?}` (a note says why that part
-isn't scored), `events` (the agent pushes on changes — hosts and clusters), `otherEngineAt` (a second engine or cluster
+operatingSystem, osVersion, kernelVersion, architecture, engineNote?, osNote?, packageDB?, packages?}` (a note says why that part
+isn't scored; `packageDB: "dpkg"` = the agent reads apt packages, `packages` = how many watched ones it reported), `events` (the agent pushes on changes — hosts and clusters), `otherEngineAt` (a second engine or cluster
 was refused within the hour) and `refusedPushes: {count, last}` (pushes refused for coming too often within the hour).
 `GET /agent/host-compose` (public, like `/agent/manifest`) is the host agent's Compose file with the
 configured agent image.
@@ -255,11 +261,11 @@ configured agent image.
 |---|---|
 | `GET /catalog` | The current catalog: built-in components plus the ones added in the UI (`custom: true`). |
 | `GET /catalog/custom` | `[{component, state: {id, active, replacedBy?, problem?}, createdAt, updatedAt}]` |
-| `POST /catalog/custom` 🔒 | `{component: {id, name, images, github, eol?, versionParts?, tagPrefix?, releaseTagPrefix?, versionPattern?}}` → `201` list. `409` when the id or an image is taken (built-in or added); `400` for invalid fields (`osv`, `releaseNotes`, `source`, `notes` can't be set). |
+| `POST /catalog/custom` 🔒 | `{component: {id, name, images?, packages?, ubuntu?, github?, eol?, versionParts?, tagPrefix?, releaseTagPrefix?, versionPattern?}}` → `201` list. Images or apt `packages` required; `github` required unless the component is packages with an `ubuntu` source package only. `409` when the id, an image or a package is taken (built-in or added); `400` for invalid fields (`osv`, `releaseNotes`, `source`, `notes` can't be set; Debian package names only). |
 | `PUT /catalog/custom/{id}` 🔒 | Same body (the id comes from the path) → list |
 | `GET /catalog/custom/{id}/impact` 🔒 | `{policy, overrides: [repository]}` — what a delete would also remove |
 | `DELETE /catalog/custom/{id}` 🔒 | Deletes it, its policy and the overrides mapped to it → `{removed, components}` |
-| `POST /catalog/preview` 🔒 | Same body as create; nothing is saved → `{upstream, githubLatest, eolLatest, tags: [{image, clusters, status, version?, reason?}], warnings, conflict?}` |
+| `POST /catalog/preview` 🔒 | Same body as create; nothing is saved → `{upstream, githubLatest, eolLatest, tags: [{image, clusters, status, version?, reason?}], warnings, conflict?, ubuntuRecords?}` (`ubuntuRecords`: Ubuntu CVE records for the `ubuntu` source package) |
 | `GET /catalog/suggest?image=<repository>` 🔒 | `{image, name, id, github: [{repo, from: label \| same-name}], eol: [{slug, label}], labelSource?, labelError?}` |
 
 ## Settings 🔒

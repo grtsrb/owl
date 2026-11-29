@@ -20,6 +20,10 @@
 #               becomes "upgrade RKE2/k3s"; the level is unchanged. The image must also be in images.
 #   versionPattern: regexp whose groups, joined with ".", are the version in a tag ParseVersion can't
 #               read (two versions in one tag: 0.45.0-kafka-3.9.0 -> ^.*-kafka-(\d+\.\d+\.\d+)$).
+#   packages:   installed apt package names on a Docker host (milestone 17); several = one instance.
+#   ubuntu:     the Ubuntu source package — Ubuntu builds it, so its packages are scored by Ubuntu's security
+#               fixes (OSV "Ubuntu:<release>"), never by upstream releases. A package version without a Debian
+#               revision (1.76.0) is the vendor's own .deb instead, scored like the image (needs github).
 #   releaseNotes: where upgrade summaries read release notes when GitHub releases don't carry them:
 #               kubernetes-changelog | redis-releasenotes | haproxy-changelog | postgres-release-notes.
 components:
@@ -748,6 +752,36 @@ components:
     name: rclone
     images: [rclone/rclone, ghcr.io/rclone/rclone]
     github: rclone/rclone
+    packages: [rclone] # Ubuntu's (1.60.1+dfsg-…) or rclone.org's .deb (1.76.0); install.sh leaves no package
+    ubuntu: rclone
+
+  # --- apt packages on Docker hosts (milestone 17) ---------------------------------------------------
+  - id: strongswan
+    name: strongSwan
+    packages: [strongswan, strongswan-swanctl, strongswan-starter, strongswan-charon, charon-systemd, libcharon-extra-plugins]
+    ubuntu: strongswan
+    notes: Ubuntu's package — Owl checks it against Ubuntu's security fixes, not strongSwan's releases. Restart the service after an upgrade.
+
+  - id: openssh
+    name: OpenSSH server
+    packages: [openssh-server]
+    ubuntu: openssh
+    notes: Ubuntu's package — Owl checks it against Ubuntu's security fixes. sshd keeps running the old binary until it's restarted.
+
+  # OpenZiti's own apt repo (packages.openziti.org, set up by their install docs) — Ubuntu doesn't package it.
+  # Versions without a Debian revision (2.0.8): scored by GitHub releases like the images.
+  - id: openziti
+    name: OpenZiti
+    images: [openziti/ziti-router, openziti/ziti-controller, openziti/ziti-cli]
+    packages: [openziti, openziti-router, openziti-controller]
+    github: openziti/ziti
+    notes: Two maintained lines (1.6 and 2.0) — set a per-component policy if you stay on 1.6.
+
+  - id: ziti-edge-tunnel
+    name: OpenZiti tunneler (ziti-edge-tunnel)
+    images: [openziti/ziti-edge-tunnel, openziti/ziti-host]
+    packages: [ziti-edge-tunnel]
+    github: openziti/ziti-tunnel-sdk-c
 
   - id: socket-proxy
     name: socket-proxy (wollomatic)

@@ -93,3 +93,21 @@ func hostIdentification(comp *Component, version, raw string) Identification {
 	}
 	return id
 }
+
+// UbuntuEcosystem is OSV's ecosystem for a host's Ubuntu release ("Ubuntu:24.04:LTS", "Ubuntu:25.10"), or
+// "" when the host isn't Ubuntu (Owl scores only Ubuntu's packages — DESIGN.md milestone 17). LTS releases
+// are the April releases of even years. Docker in a container reports the container's OS — so do its
+// packages (the mounted dpkg is that container's), which keeps the pair consistent.
+func UbuntuEcosystem(operatingSystem, osVersion string) string {
+	if !strings.HasPrefix(operatingSystem, "Ubuntu ") || len(osVersion) != 5 || osVersion[2] != '.' {
+		return ""
+	}
+	yy, mm := osVersion[:2], osVersion[3:]
+	if yy[0] < '0' || yy[0] > '9' || yy[1] < '0' || yy[1] > '9' || mm != "04" && mm != "10" {
+		return ""
+	}
+	if mm == "04" && (yy[1]-'0')%2 == 0 {
+		return "Ubuntu:" + osVersion + ":LTS"
+	}
+	return "Ubuntu:" + osVersion
+}

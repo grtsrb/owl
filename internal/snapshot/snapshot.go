@@ -47,6 +47,36 @@ type Host struct {
 	Architecture    string `json:"architecture"` // as Docker reports it: x86_64, aarch64
 	// EngineID is the engine's stable ID (/info ID): the server notices one token used by two engines.
 	EngineID string `json:"engineID"`
+	// PackageDB is "dpkg" when the agent could read the host's package database (milestone 17: the
+	// Compose file mounts /var/lib/dpkg read-only); "" = not mounted, not a dpkg system, or an older agent.
+	PackageDB string `json:"packageDB,omitempty"`
+	// Packages: the installed packages the server asked for (IngestReply.WatchPackages) — never the whole
+	// list (DESIGN.md milestone 17).
+	Packages []Package `json:"packages,omitempty"`
+	// PackagesPending: the agent can read the package database but hasn't been told what to report yet (the
+	// first push after it starts). The server keeps the host's last known packages instead of storing none —
+	// otherwise every agent restart would drop them for a minute (report flap, History noise).
+	PackagesPending bool `json:"packagesPending,omitempty"`
+	// Watched: the package names the agent looked for (the list from the server's last reply). History only
+	// compares packages watched on both pushes, so a catalog change isn't recorded as installs or removals.
+	Watched []string `json:"watched,omitempty"`
+}
+
+// Package is one installed dpkg package: name, source package (OSV keys Ubuntu advisories on it) and
+// version — nothing else from the status file.
+type Package struct {
+	Name    string `json:"name"`
+	Source  string `json:"source"`
+	Version string `json:"version"`
+}
+
+// IngestReply is the server's answer to an accepted push.
+type IngestReply struct {
+	Cluster string `json:"cluster"`
+	Changes int    `json:"changes"`
+	// WatchPackages (Docker hosts, milestone 17): the package names the catalog knows; the agent reports
+	// only these from its next push on. Absent from older servers (the agent then reports none).
+	WatchPackages *[]string `json:"watchPackages,omitempty"`
 }
 
 type Cluster struct {

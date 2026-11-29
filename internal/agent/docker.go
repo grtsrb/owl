@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -44,10 +46,19 @@ type DockerCollector struct {
 	Version string
 	// HTTP is for the short requests; the event stream uses its own client without a timeout.
 	HTTP *http.Client
+	// DpkgDir is the host's /var/lib/dpkg, mounted read-only (milestone 17; "" = packages off).
+	DpkgDir string
+	// Log receives warnings that don't fail a push (an unreadable package database). Optional.
+	Log *slog.Logger
 
 	api     atomic.Value  // negotiated "1.NN", set by Collect
 	live    atomic.Bool   // the event stream is connected
 	refresh time.Duration // tests: streamRefresh
+
+	pkgMu    sync.Mutex
+	watched  map[string]bool // package names the server asked for (SetWatched)
+	notify   func()          // Watch's signal: SetWatched pushes again when the list changes
+	dpkgPoll time.Duration   // tests: dpkgPoll
 }
 
 // DockerBaseURL turns DOCKER_HOST into the proxy's base URL. Only tcp:// (the proxy) is accepted: the
@@ -201,13 +212,27 @@ func (d *DockerCollector) Collect(ctx context.Context) (*snapshot.Snapshot, erro
 	if engine == "" {
 		engine = info.ServerVersion
 	}
+	db, pkgs, pending, err := d.packages()
+	if err != nil {
+		// The containers still count. The packages are unknown this time — not gone: pending keeps the host's
+		// last ones (an empty report would resolve its Critical packages and alert again next push).
+		db, pkgs, pending = "dpkg", nil, true
+		if d.Log != nil {
+			d.Log.Warn("can't read the package database", "dir", d.DpkgDir, "err", err.Error())
+		}
+	}
+	var watched []string
+	if db == "dpkg" && !pending {
+		watched = d.watchedNames()
+	}
 	return &snapshot.Snapshot{
 		SchemaVersion: snapshot.SchemaVersion,
 		AgentVersion:  d.Version,
 		CollectedAt:   time.Now().UTC(),
 		Host: &snapshot.Host{EngineVersion: engine, EnginePlatform: ver.Platform.Name, APIVersion: ver.APIVersion,
 			OperatingSystem: info.OperatingSystem, OSVersion: info.OSVersion, OSType: info.OSType,
-			KernelVersion: info.KernelVersion, Architecture: info.Architecture, EngineID: info.ID},
+			KernelVersion: info.KernelVersion, Architecture: info.Architecture, EngineID: info.ID,
+			PackageDB: db, Packages: pkgs, PackagesPending: pending, Watched: watched},
 		Workloads: dockerWorkloads(containers, images),
 		Events:    d.live.Load(),
 	}, nil
@@ -352,6 +377,10 @@ func (d *DockerCollector) Watch(ctx context.Context, log func(msg string, args .
 		default:
 		}
 	}
+	d.pkgMu.Lock()
+	d.notify = signal
+	d.pkgMu.Unlock()
+	go d.watchPackages(ctx.Done(), signal)
 	go func() {
 		backoff := time.Second
 		var since time.Time

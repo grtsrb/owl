@@ -257,7 +257,12 @@ a minute), plus every 15 minutes as a heartbeat. Rootless Docker: set `DOCKER_SO
   an unprivileged user in the socket's group, with a read-only filesystem and all capabilities dropped, on a
   network with no way out.
 - `owl-agent` (`owl agent --docker`, the slim agent image) — reads the proxy and pushes to Owl. It never sees
-  the socket.
+  the socket. Its one mount is the host's apt package database, `/var/lib/dpkg`, **read-only** — for the
+  [apt packages](concepts.md#apt-packages-on-hosts) Owl's catalog knows (strongSwan, OpenSSH, OpenZiti …). It's
+  the directory, not the `status` file, because dpkg replaces that file on every install and a file mount
+  would keep showing the old one. If your package database is elsewhere, set `DPKG_DIR` in `.env`; a host
+  without apt just reports no packages. Older Compose files don't have the mount: download the current one
+  to see packages.
 
 > **Why:** the Docker socket has no read-only mode — even mounted `:ro`, anything that can talk to it can start a privileged container, i.e. become root on the host. So the agent never talks to it: the proxy is the only supported setup, and it allows exactly the read-only requests the agent makes. Owl never connects to a host and holds no SSH keys, like it holds no kubeconfigs.
 

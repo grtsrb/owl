@@ -40,6 +40,12 @@ services:
     environment:
       DOCKER_HOST: tcp://socket-proxy:2375
       OWL_INTERVAL: 15m # the heartbeat; changes are pushed right after they happen
+    # The host's package database, read-only: Owl reports the apt packages its catalog knows (strongSwan,
+    # OpenSSH, …) — only those, never the whole list. The directory, not the status file: dpkg replaces the
+    # file on every install, and a file mount would keep showing the old one. DPKG_DIR in .env if yours
+    # differs (a host without dpkg simply reports no packages).
+    volumes:
+      - ${DPKG_DIR:-/var/lib/dpkg}:/host/dpkg:ro
     depends_on: [socket-proxy]
     networks: [docker-api, owl]
     read_only: true

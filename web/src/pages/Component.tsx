@@ -22,6 +22,8 @@ export default function ComponentPage() {
   const d = detail.data;
   const up = d.upstream;
 
+  // Ubuntu builds it and nothing else: judged by Ubuntu's security fixes only — no version target or policy.
+  const ubuntuOnly = !!d.component.ubuntu && !d.component.github && !d.component.eol;
   return (
     <>
       <p className="crumbs"><Link to="/">Overview</Link> / {d.component.name}</p>
@@ -30,7 +32,8 @@ export default function ComponentPage() {
           <h1 className="with-badge">{d.component.name} {c && <LevelBadge level={c.level} />}</h1>
           <p className="muted">
             {d.component.github && <a href={`https://github.com/${d.component.github}`} target="_blank" rel="noreferrer noopener">{d.component.github}</a>}
-            {up && <> · upstream data {ago(up.fetchedAt)}{up.stale && " (stale — upstream unreachable)"}</>}
+            {d.component.ubuntu && !d.component.github && <>Ubuntu package <span className="mono">{d.component.ubuntu}</span></>}
+            {up && <>{(d.component.github || d.component.ubuntu) && " · "}upstream data {ago(up.fetchedAt)}{up.stale && " (stale — upstream unreachable)"}</>}
           </p>
         </div>
       </div>
@@ -57,8 +60,9 @@ export default function ComponentPage() {
               <dt>Policy</dt><dd>{c.target.policy}{c.target.note && <div className="subtle">{c.target.note}</div>}</dd>
               <dt>Latest upstream</dt><dd className="mono">{up?.latestStable ?? "—"}</dd>
             </dl>
-          ) : <Empty>No target (no upstream release data).</Empty>}
-          {policies.data && (
+          ) : ubuntuOnly ? <Empty>No version target: Ubuntu builds this package, so the goal is Ubuntu's security updates (apt), not a release.</Empty>
+            : <Empty>No target (no upstream release data).</Empty>}
+          {policies.data && !ubuntuOnly && (
             <PolicyEditor
               key={id}
               scope={id}
@@ -85,7 +89,7 @@ export default function ComponentPage() {
       <ImageScans images={d.imageScans ?? []} />
 
       <Card title={`Release lines${up?.linesSource ? ` (${up.linesSource})` : ""}`}>
-        {up && up.lines.length ? (
+        {up?.lines?.length ? (
           <div className="table-wrap">
             <table>
               <thead><tr><th>Line</th><th>Latest</th><th>Released</th><th>Support</th><th>End of life</th></tr></thead>
@@ -102,7 +106,8 @@ export default function ComponentPage() {
               </tbody>
             </table>
           </div>
-        ) : <Empty>No release data.</Empty>}
+        ) : d.component.ubuntu && !d.component.github ? <Empty>Ubuntu builds this package: Owl checks it against Ubuntu's security fixes (above), not release lines. Ubuntu's support for it is the OS's support.</Empty>
+          : <Empty>No release data.</Empty>}
       </Card>
     </>
   );
@@ -122,7 +127,10 @@ function Instances({ c }: { c: ComponentReport }) {
                 <td>{i.cluster}<div className="subtle">{i.stage} · {i.tenant}</div></td>
                 <td>
                   {i.namespace ? `${i.namespace}/${i.workload}` : "cluster"}
-                  <div className="subtle">{i.kind}{i.container ? ` · ${i.container}` : ""}{i.kind ? ` · ${i.desiredReplicas} replicas` : ""}</div>
+                  <div className="subtle">{i.kind}{i.container ? ` · ${i.container}` : ""}{i.kind && i.kind !== "package" ? ` · ${i.desiredReplicas} replicas` : ""}</div>
+                  {i.kind === "package" && (i.packageBuild === "vendor"
+                    ? <Tag tone="info" title={FLAG.aptVendor.title}>{FLAG.aptVendor.text}</Tag>
+                    : <Tag tone="info" title={FLAG.aptUbuntu.title + (i.distro ? ` (${i.distro.replace(/:/g, " ")})` : "")}>{FLAG.aptUbuntu.text}</Tag>)}
                   {i.notRolledOut
                     ? <Tag tone="warn" title={`${FLAG.notRolledOut.title}\n${runningText(i)}`}>{FLAG.notRolledOut.text}</Tag>
                     : (i.running?.length ?? 0) > 1 && <Tag tone="warn" title={`${FLAG.rollout.title}\n${runningText(i)}`}>{FLAG.rollout.text}</Tag>}
@@ -131,10 +139,10 @@ function Instances({ c }: { c: ComponentReport }) {
                   {i.bundledWith && <BundledTag by={i.bundledName || distroName(i.bundledWith)} />}</td>
                 <td><b>{i.action.text}</b><div className="subtle">{i.action.why}</div></td>
                 <td>
-                  {i.score.reasons.length === 0 ? <span className="muted">At target, latest patch.</span> : <Reasons reasons={i.score.reasons} />}
+                  {i.score.reasons.length === 0 ? <span className="muted">{i.packageBuild === "ubuntu" ? "Has Ubuntu's security fixes." : "At target, latest patch."}</span> : <Reasons reasons={i.score.reasons} />}
                   {i.score.notes?.map((note, k) => <div key={k} className="subtle">ℹ {note}</div>)}
                 </td>
-                {vulnsAt && <td>{i.namespace ? <VulnCell images={vulnsAt(i)} /> : <span className="muted">—</span>}</td>}
+                {vulnsAt && <td>{i.namespace && i.kind !== "package" ? <VulnCell images={vulnsAt(i)} /> : <span className="muted">—</span>}</td>}
               </tr>
             ))}
           </tbody>
@@ -195,7 +203,7 @@ function ImageScans({ images }: { images: VulnImage[] }) {
   );
 }
 
-function Advisories({ d, confirmed }: { d: { version: string; advisories: Match[]; error?: string }[]; confirmed: string[] }) {
+function Advisories({ d, confirmed }: { d: { version: string; advisories: Match[]; error?: string; distro?: string }[]; confirmed: string[] }) {
   if (d.length === 0) return null;
   const isConfirmed = (a: Match) => [a.id, ...(a.aliases ?? [])].some((x) => confirmed.includes(x));
   return (
@@ -204,9 +212,9 @@ function Advisories({ d, confirmed }: { d: { version: string; advisories: Match[
         const affected = v.advisories.filter((a) => a.certain);
         const review = v.advisories.filter((a) => !a.certain);
         return (
-          <details key={v.version} className="adv-group" open={affected.some((a) => a.severity === "critical" || a.severity === "high")}>
+          <details key={v.version + (v.distro ?? "")} className="adv-group" open={affected.some((a) => a.severity === "critical" || a.severity === "high")}>
             <summary>
-              <span className="mono">{v.version}</span> — {v.error ? <span className="muted">{v.error}</span> : (
+              <span className="mono">{v.version}</span>{v.distro && <span className="subtle"> (Ubuntu's build, {v.distro.replace(/^Ubuntu:/, "").replace(/:LTS$/, " LTS")})</span>} — {v.error ? <span className="muted">{v.error}</span> : (
                 <>{affected.length} affecting{review.length > 0 && `, ${review.length} need review`}</>
               )}
             </summary>
@@ -216,7 +224,7 @@ function Advisories({ d, confirmed }: { d: { version: string; advisories: Match[
                 <tbody>
                   {[...affected, ...review].map((a) => (
                     <tr key={a.id}>
-                      <td><Tag tone={sevTone(a.severity)}>{a.severity || "unknown"}</Tag>{!a.certain && <Tag title="Upstream data doesn't say which versions are fixed">review</Tag>}{a.noFix && <Tag title="No fixed version listed">no fix</Tag>}</td>
+                      <td><Tag tone={sevTone(a.severity)}>{a.severity || "unknown"}</Tag>{!a.certain && <Tag title="Upstream data doesn't say which versions are fixed">review</Tag>}{a.noFix && <Tag title={v.distro ? "Ubuntu hasn't released a fix yet" : "No fixed version listed"}>no fix</Tag>}</td>
                       <td><a href={a.url} target="_blank" rel="noreferrer noopener" className="mono">{label(a)}</a>{isConfirmed(a) && <> <Tag tone="info" title="Trivy found this one in the running image too">Trivy: confirmed</Tag></>}<div className="subtle">{a.summary}</div></td>
                       <td className="mono" title={a.fixedIn?.length ? `All fixed versions: ${a.fixedIn.join(", ")}` : undefined}>
                         {a.relevantFix || a.fixedIn?.join(", ") || "—"}

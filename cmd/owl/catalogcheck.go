@@ -53,7 +53,11 @@ func runCatalogCheck(args []string) error {
 		var warns []string
 		info := cl.Refresh(ctx, c)
 		fails := append([]string(nil), info.Errors...)
-		if len(info.Lines) == 0 && len(info.Errors) == 0 {
+		ubuntuOnly := c.Ubuntu != "" && c.GitHub == "" && c.EOL == "" // judged by Ubuntu's fixes only (milestone 17)
+		if c.Ubuntu != "" && len(info.Errors) == 0 && len(info.Ubuntu) == 0 {
+			fails = append(fails, "OSV has no Ubuntu records for source package "+c.Ubuntu+" — check the name")
+		}
+		if len(info.Lines) == 0 && len(info.Errors) == 0 && !ubuntuOnly {
 			if c.GitHub != "" {
 				fails = append(fails, "no releases found on "+c.GitHub+" (check releaseTagPrefix)")
 			} else {
@@ -90,8 +94,12 @@ func runCatalogCheck(args []string) error {
 		case len(warns) > 0:
 			status, warned = "warn", warned+1
 		}
-		fmt.Printf("%s %-28s latest=%-12s lines=%-3d advisories=%-4d %s\n", status, c.ID, info.LatestStable, len(info.Lines),
-			len(info.Advisories), strings.Join(append(fails, warns...), "; "))
+		ubuntu := ""
+		if c.Ubuntu != "" {
+			ubuntu = fmt.Sprintf("ubuntu=%d ", len(info.Ubuntu))
+		}
+		fmt.Printf("%s %-28s latest=%-12s lines=%-3d advisories=%-4d %s%s\n", status, c.ID, info.LatestStable, len(info.Lines),
+			len(info.Advisories), ubuntu, strings.Join(append(fails, warns...), "; "))
 	}
 	fmt.Printf("\n%d checked, %d failed, %d with warnings\n", checked, failed, warned)
 	if failed > 0 {

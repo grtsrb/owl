@@ -1,8 +1,10 @@
 package store
 
 import (
+	"slices"
 	"sort"
 
+	"owl/internal/dpkg"
 	"owl/internal/snapshot"
 )
 
@@ -76,5 +78,57 @@ func Diff(old, new []ImageRow) []Change {
 		}
 		return a.Type < b.Type
 	})
+	return out
+}
+
+// PackageKind / PackageNamespace: how apt packages appear in History (and the inventory).
+const (
+	PackageKind      = "package"
+	PackageNamespace = "apt"
+)
+
+// DiffPackages compares a host's watched packages between two pushes (milestone 17): installed, removed,
+// version changed. Callers only diff two pushes that both read the package database. Only names watched on
+// both pushes count (oldWatched, newWatched): a package the catalog just learned (or forgot) isn't an install
+// (or a removal). A name reported twice (one package for two architectures) counts once, at its lowest version.
+func DiffPackages(old, new []snapshot.Package, oldWatched, newWatched []string) []Change {
+	both := map[string]bool{}
+	for _, n := range newWatched {
+		if slices.Contains(oldWatched, n) {
+			both[n] = true
+		}
+	}
+	was, is := lowestByName(old, both), lowestByName(new, both)
+	var out []Change
+	ch := func(t ChangeType, name, o, n string) {
+		out = append(out, Change{Type: t, Namespace: PackageNamespace, Kind: PackageKind, Workload: name, OldValue: o, NewValue: n})
+	}
+	for name, v := range is {
+		switch o, ok := was[name]; {
+		case !ok:
+			ch(ChangeAdded, name, "", v)
+		case o != v:
+			ch(ChangePackageVersion, name, o, v)
+		}
+	}
+	for name, v := range was {
+		if _, ok := is[name]; !ok {
+			ch(ChangeRemoved, name, v, "")
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Workload < out[j].Workload })
+	return out
+}
+
+func lowestByName(pkgs []snapshot.Package, keep map[string]bool) map[string]string {
+	out := map[string]string{}
+	for _, p := range pkgs {
+		if !keep[p.Name] {
+			continue
+		}
+		if v, ok := out[p.Name]; !ok || dpkg.Compare(p.Version, v) < 0 {
+			out[p.Name] = p.Version
+		}
+	}
 	return out
 }

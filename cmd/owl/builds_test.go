@@ -21,7 +21,7 @@ func TestBuildDeps(t *testing.T) {
 		forbidden []string // third-party prefixes
 	}{
 		{"owlclient", []string{"owl/cmd/owl", "owl/internal/cli"}, slices.Concat(heavy, []string{"k8s.io/"})},
-		{"owlagent", []string{"owl/cmd/owl", "owl/internal/agent", "owl/internal/snapshot"}, heavy},
+		{"owlagent", []string{"owl/cmd/owl", "owl/internal/agent", "owl/internal/dpkg", "owl/internal/snapshot"}, heavy},
 	} {
 		t.Run(tc.tag, func(t *testing.T) {
 			out, err := exec.Command("go", "list", "-deps", "-tags", tc.tag, ".").CombinedOutput()

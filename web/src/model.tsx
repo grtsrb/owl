@@ -1,6 +1,6 @@
 // View logic shared by pages: which clusters are selected (kept in the URL), and the notes shown
 // under a component. Levels and actions come from the server; nothing here decides a level.
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { Cluster, ComponentReport, ScoredInstance } from "./api";
 import { Icon } from "./icons";
@@ -16,10 +16,31 @@ export function orderClusters(clusters: Cluster[], stages: string[]): Cluster[] 
  * The cluster picker's selection lives in `?clusters=a,b` so a view can be bookmarked and shared.
  * No parameter = all clusters (also when every listed cluster is gone, e.g. after a delete).
  */
+// The last selection is remembered in this browser, so a link without ?clusters= (the sidebar, a breadcrumb)
+// comes back to it instead of "everything". Choosing all forgets it. Storage can be unavailable (private
+// windows): then it's simply not remembered.
+const selectionKey = "owl.clusters";
+function loadSelection(): string | null {
+  try { return localStorage.getItem(selectionKey); } catch { return null; }
+}
+function saveSelection(v: string | null) {
+  try { if (v) localStorage.setItem(selectionKey, v); else localStorage.removeItem(selectionKey); } catch { /* not remembered */ }
+}
+
 export function useClusterSelection(all: Cluster[]) {
   const [params, setParams] = useSearchParams();
   const raw = params.get("clusters");
   const names = useMemo(() => all.map((c) => c.name), [all]);
+
+  // No selection in the URL: restore the remembered one (only names that still exist; none left = all).
+  useEffect(() => {
+    if (raw || names.length === 0) return;
+    const saved = loadSelection();
+    if (!saved) return;
+    const keep = saved.split(",").filter((n) => names.includes(n));
+    if (keep.length === 0 || keep.length === names.length) return;
+    setParams((p) => { const q = new URLSearchParams(p); q.set("clusters", keep.join(",")); return q; }, { replace: true });
+  }, [raw, names, setParams]);
   const selected = useMemo(() => {
     if (!raw) return names;
     const want = new Set(raw.split(",").filter(Boolean));
@@ -30,8 +51,8 @@ export function useClusterSelection(all: Cluster[]) {
   const set = useCallback((next: string[]) => {
     setParams((p) => {
       const q = new URLSearchParams(p);
-      if (next.length === 0 || next.length === names.length) q.delete("clusters");
-      else q.set("clusters", next.join(","));
+      if (next.length === 0 || next.length === names.length) { q.delete("clusters"); saveSelection(null); }
+      else { q.set("clusters", next.join(",")); saveSelection(next.join(",")); }
       q.delete("page"); // a different selection is a different list: start at page 1
       return q;
     }, { replace: true });
@@ -82,7 +103,11 @@ export function notesFor(c: ComponentReport, insts: ScoredInstance[], selected: 
     if (d.kind === "anomaly" && d.clusters.every((x) => sel.has(x))) out.push({ kind: "drift", text: d.text });
   }
   const unpinned = insts.filter((i) => i.status === "unpinned");
-  if (unpinned.length) out.push({ kind: "unpinned", text: `${unpinned.map((i) => i.workload ?? i.image).join(", ")} unpinned` });
+  if (unpinned.length) {
+    const name = (i: ScoredInstance) => { const n = i.workload ?? i.image; return n.length > 32 ? n.slice(0, 30) + "…" : n; };
+    const names = [...new Set(unpinned.map(name))];
+    out.push({ kind: "unpinned", text: `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` +${names.length - 3}` : ""} unpinned` });
+  }
   const review = Math.max(0, ...insts.map((i) => i.score.review ?? 0));
   if (review > 0) out.push({ kind: "review", text: `${review} ${review === 1 ? "advisory needs" : "advisories need"} review` });
   if (!c.upstream.advisorySource) out.push({ kind: "nocve", text: "No advisory data upstream" });
@@ -97,6 +122,7 @@ export function need(i: ScoredInstance): string {
     case "patch": return "patch";
     case "plan": return "plan the move";
     case "rollout": return "finish the rollout";
+    case "apt": return "apt security update";
     case "upgrade":
       if (i.score.eol) return "EOL line";
       return i.score.linesBehind > 0 ? `${i.score.linesBehind} ${i.score.linesBehind === 1 ? "line" : "lines"} behind` : "upgrade";
@@ -106,11 +132,17 @@ export function need(i: ScoredInstance): string {
   }
 }
 
+/** A version for tight spaces: a digest (or anything else very long) is cut to its first 12 characters. */
+export function shortVersion(v: string): string {
+  const s = v.replace(/^sha256:/, "");
+  return s.length > 24 ? s.slice(0, 12) + "…" : s;
+}
+
 /** Instances grouped by (version, need): "it-aws-test, it-aws-prod 1.13.1 → 1 line behind". */
 export function needsByCluster(insts: ScoredInstance[]): string[] {
   const groups = new Map<string, { clusters: string[]; version: string; need: string }>();
   for (const i of insts) {
-    const version = i.version || i.image.split(":").pop() || "?";
+    const version = shortVersion(i.version || i.image.split(":").pop() || "?");
     const n = need(i);
     const key = `${version}|${n}`;
     const g = groups.get(key) ?? { clusters: [], version, need: n };
@@ -155,15 +187,17 @@ const PAGE_SIZE_KEY = "owl-page-size";
 export const PAGE_SIZES = [10, 25, 50, 0] as const; // 0 = all
 
 /** Rows per page: a per-browser preference (not in the URL). Storage may be blocked: default 10. */
-export function usePageSize(): [number, (n: number) => void] {
+/** The page size, remembered per browser — shared by the tables, or its own for a table that passes a key
+ *  (Changes: 50 by default, it's a long list read from the top). */
+export function usePageSize(key = PAGE_SIZE_KEY, fallback = 10): [number, (n: number) => void] {
   const [size, setSize] = useState<number>(() => {
-    try { const v = Number(localStorage.getItem(PAGE_SIZE_KEY)); return (PAGE_SIZES as readonly number[]).includes(v) && localStorage.getItem(PAGE_SIZE_KEY) !== null ? v : 10; }
-    catch { return 10; }
+    try { const raw = localStorage.getItem(key); const v = Number(raw); return raw !== null && (PAGE_SIZES as readonly number[]).includes(v) ? v : fallback; }
+    catch { return fallback; }
   });
   const update = useCallback((n: number) => {
     setSize(n);
-    try { localStorage.setItem(PAGE_SIZE_KEY, String(n)); } catch { /* storage blocked */ }
-  }, []);
+    try { localStorage.setItem(key, String(n)); } catch { /* storage blocked */ }
+  }, [key]);
   return [size, update];
 }
 

@@ -39,7 +39,8 @@ selected and opens a list ("3 clusters · 5 hosts"). Shortcuts at the top select
 only **Clusters** or only **Hosts** (when you have both), and one **tenant** (when there's more than one); below, the clusters grouped by stage — tick single clusters, or click a
 stage name for only that stage. A filter box appears once you have many clusters. The button is
 highlighted when the selection is a custom one. The selection is kept in the URL (`?clusters=…`), so you can bookmark or share
-a view. Other pages always show every cluster. Everywhere, a wheel icon marks a Kubernetes cluster and a
+a view, and remembered in this browser: opening Overview or Changes from the sidebar (or coming back from a
+component) brings your last selection back. Choosing **All** forgets it. Other pages always show every cluster. Everywhere, a wheel icon marks a Kubernetes cluster and a
 screen icon a Docker host.
 
 **Tables** show 10 rows per page by default (10 / 25 / 50 / All — remembered per browser). Filters,
@@ -54,15 +55,18 @@ goes back to page 1.
 - **Top actions** — the five most urgent components: highest level first, then those running in your
   last (live) stage, then those affecting the most clusters.
 - **Cluster cards** — per cluster: Kubernetes version and its EOL status, last report, and how many
-  components are at each level *in that cluster*.
+  components are at each level *in that cluster*. With many clusters and hosts the cards scroll inside
+  their box.
 - **Components** — one cluster selected: a detailed list with versions and reasons. Several clusters:
   a components × clusters matrix, one cell per cluster with its version and level.
   - **Level chips** above the table (All, Critical, High, …) filter it: a chip lists the components
     whose level — the worst across the selected clusters: the dot next to the name, or the Level column
     when one cluster is selected — is that level. Its number is exactly how many rows you get, search
     included.
-  - **Recommended action** column: the component's goal ("Update to 1.14.7 — fixes 11 high
-    advisories") and what each group of clusters needs to get there.
+  - **Recommended action**: in the matrix, under each component's name — its goal ("Update to 1.14.7 —
+    fixes 11 high advisories"), so it stays in view however many clusters are selected; hover a version cell
+    for what that cluster needs. In the one-cluster list it's a column, with what each group of clusters
+    needs to get there.
   - Note icons (retired, archived, drift, unpinned, needs review, no advisory data, stale data) are
     explained in the legend.
   - Click a row to open a side panel with the details; **What do the levels mean?** spells out the
@@ -76,7 +80,9 @@ Open from any component name. Shows:
 - every **instance** (cluster, namespace, workload, container, image, version) with its level and
   reasons,
 - **advisories** per running version: affected, fixed in, severity, links; "needs review" and "no
-  fix listed" separately; "no advisory data" when the project doesn't publish any,
+  fix listed" separately; "no advisory data" when the project doesn't publish any. For Ubuntu's build of
+  an apt package: Ubuntu's advisories for that version and Ubuntu release (links to ubuntu.com) — such a
+  component has no version target, policy editor or release lines (Ubuntu's security updates are the goal),
 - **release lines**: latest patch per line, LTS, end-of-life dates, where the data comes from
   (endoflife.date or GitHub releases) and when it was fetched,
 - **drift** between stages for each tenant,
@@ -103,13 +109,16 @@ page.
 ## Cluster page
 
 - **Header** — Kubernetes/RKE2 version and EOL, last report, counts per level. A host: Docker Engine and OS
-  with their status, and whether its agent pushes on changes. A warning appears if a second Docker engine
+  with their status, whether its agent pushes on changes, and **apt packages** — how many of the packages
+  Owl knows it reports, or *not visible* (an older Compose file without the package mount, or no apt). A warning appears if a second Docker engine
   uses the host's token, or if pushes are being refused for coming too often.
 - **Workloads** — every workload and container with image, version and level. Under the level: the
   action and the reasons. Flags (with tooltips and a legend; the rollout flags list what each pod image runs): unpinned, scaled to 0, stopped (a host's
-  container that isn't running), not rolled out, rollout in progress, mapped, in-house, in-house (marked), unrecognized, ignored. Filter by level, search, page.
+  container that isn't running), not rolled out, rollout in progress, mapped, in-house, in-house (marked), unrecognized, ignored,
+  **apt · Ubuntu** / **apt · vendor** ([apt packages](concepts.md#apt-packages-on-hosts): Ubuntu's build, checked
+  against Ubuntu's security fixes, or the vendor's own .deb, checked like its image). Filter by level, search, page.
   On a host the first column is the Compose project / service; a container started without Compose has
-  no project.
+  no project, and apt packages are in project **apt**.
 - **Unrecognized images** — images Owl doesn't know, per repository. Admins can:
   - add it as a **New component** (see [Catalog](#catalog)) — for software Owl's catalog doesn't know,
   - **Map** to a component (e.g. your mirror `harbor.example.com/x/redis` → Redis),
@@ -149,8 +158,12 @@ vulnerabilities (Trivy)* card, and a **Trivy: confirmed** tag on advisories Triv
 
 ## Changes
 
-History of what changed in the selected clusters: workloads/containers added or removed, image
-changes (old → new), Kubernetes version changes, and each cluster's first report. Newest first.
+History of what changed in the selected clusters and hosts: workloads/containers added or removed, image
+changes (old → new), Kubernetes, Docker Engine and OS version changes, apt packages installed, removed or
+upgraded, and each source's first report. Newest first, 50 per page by default (10 / 25 / 50 / All, remembered
+per browser). **Search** finds changes by image, version, workload, namespace or container (e.g. `nginx`,
+`1.27`, `openssh`) — across the whole history, not only the rows on screen; it's in the URL like the
+selection. Image digests are shortened (hover for the full one).
 
 ## Settings
 
@@ -214,6 +227,10 @@ rewritten. See [policies](concepts.md#version-policies-and-targets).
   - **Name**, **ID** (fixed once saved), **image repositories** (without tag), **GitHub repository**
     (releases and advisories are read there), optional **endoflife.date product** — only if it's the
     same project.
+  - **apt packages** and **Ubuntu source package** — for software installed with apt on Docker hosts.
+    With an Ubuntu source package, Ubuntu's build is checked against Ubuntu's security fixes (no GitHub
+    repository needed); without one, the packages are the vendor's own .deb. Hosts report them after their
+    next push. Preview shows how many Ubuntu CVE records Owl found for the source package.
   - Owl **suggests** the GitHub repository from the image's source label (public registries only) or
     a GitHub repository with exactly the image's name, and endoflife.date products with a matching
     name. Check them — they're suggestions.

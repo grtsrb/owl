@@ -158,6 +158,15 @@ func (s *Server) claimConflict(c *catalog.Component) string {
 			return fmt.Sprintf("%s already belongs to the %s %q", img, kind, owner)
 		}
 	}
+	for _, p := range c.Packages {
+		if oc := cat.ByPackage(p); oc != nil && oc.ID != c.ID {
+			kind := "built-in component"
+			if oc.Custom {
+				kind = "component"
+			}
+			return fmt.Sprintf("package %s already belongs to the %s %q", p, kind, oc.ID)
+		}
+	}
 	return ""
 }
 
@@ -182,7 +191,7 @@ func (s *Server) createCustom(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.audit(r, "component added", "component", c.ID, "github", c.GitHub, "eol", c.EOL, "images", strings.Join(c.Images, ","))
+	s.audit(r, "component added", "component", c.ID, "github", c.GitHub, "eol", c.EOL, "images", strings.Join(c.Images, ","), "packages", strings.Join(c.Packages, ","))
 	s.customChanged(r.Context(), c.ID)
 	writeJSON(w, http.StatusCreated, s.customViews())
 }
@@ -211,7 +220,7 @@ func (s *Server) updateCustom(w http.ResponseWriter, r *http.Request) {
 		old.ReleaseTagPrefix != c.ReleaseTagPrefix || old.VersionPattern != c.VersionPattern) {
 		s.forgetSummaries(r.Context(), id) // written from another project's (or other releases') notes
 	}
-	s.audit(r, "component edited", "component", id, "github", c.GitHub, "eol", c.EOL, "images", strings.Join(c.Images, ","))
+	s.audit(r, "component edited", "component", id, "github", c.GitHub, "eol", c.EOL, "images", strings.Join(c.Images, ","), "packages", strings.Join(c.Packages, ","))
 	s.customChanged(r.Context(), id)
 	writeJSON(w, http.StatusOK, s.customViews())
 }
@@ -309,6 +318,9 @@ type previewResult struct {
 	Tags         []previewTag   `json:"tags"`
 	Warnings     []string       `json:"warnings"`
 	Conflict     string         `json:"conflict,omitempty"`
+	// UbuntuRecords: Ubuntu CVE records OSV has for the component's Ubuntu source package (milestone 17).
+	// Packages aren't previewed from hosts: agents report a package only once it's in the catalog.
+	UbuntuRecords int `json:"ubuntuRecords,omitempty"`
 }
 
 // previewCustom shows what Owl would know about a component before it's saved: upstream data, how the
@@ -359,6 +371,7 @@ func (s *Server) previewCustom(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(res.Tags, func(i, j int) bool { return res.Tags[i].Image < res.Tags[j].Image })
 	switch {
+	case len(c.Images) == 0:
 	case len(res.Tags) == 0:
 		res.Warnings = append(res.Warnings, "None of these images runs in a cluster right now.")
 	case readable == 0:
@@ -384,9 +397,17 @@ func (s *Server) previewCustom(w http.ResponseWriter, r *http.Request) {
 	} else {
 		res.GitHubLatest = res.Upstream.LatestStable
 	}
-	if len(res.Upstream.Lines) == 0 {
+	if len(res.Upstream.Lines) == 0 && comp.GitHub != "" {
 		res.Warnings = append(res.Warnings, "Owl found no releases for "+comp.GitHub+" — check the repository (and the release tag prefix).")
 	}
+	if comp.Ubuntu != "" {
+		res.UbuntuRecords = len(res.Upstream.Ubuntu)
+		if res.Upstream.UbuntuFetched && res.UbuntuRecords == 0 {
+			res.Warnings = append(res.Warnings, "Ubuntu's security data (OSV) has nothing for source package "+comp.Ubuntu+
+				" — check the name (apt-cache showsrc <package> on a host shows it).")
+		}
+	}
+	res.Upstream.Ubuntu = nil // the count is enough here
 	if res.Upstream.Archived {
 		res.Warnings = append(res.Warnings, comp.GitHub+" is archived on GitHub.")
 	}

@@ -45,6 +45,13 @@ type Instance struct {
 	// NoPatch: a host OS — its version has no patch level, so "patch available" never applies (see
 	// catalog.Identification.NoPatch).
 	NoPatch bool `json:"noPatch,omitempty"`
+	// Apt packages on a Docker host (Kind "package", milestone 17): PackageBuild says how it's scored
+	// (BuildUbuntu: Ubuntu's security data for Distro — the OSV ecosystem "Ubuntu:24.04:LTS"; BuildVendor:
+	// like an image), PackageSource is the reported source package. Version is the full Debian version for
+	// Ubuntu builds (1:9.6p1-3ubuntu13.20), the upstream version for vendor builds.
+	PackageBuild  string `json:"packageBuild,omitempty"`
+	PackageSource string `json:"packageSource,omitempty"`
+	Distro        string `json:"distro,omitempty"`
 }
 
 type ComponentView struct {
@@ -159,6 +166,11 @@ func Build(ctx context.Context, st store.Store, cat *catalog.Catalog) (*Inventor
 				in := base
 				in.Image = id.Ref.Raw
 				add(id, "", in)
+			}
+			for _, pi := range HostPackages(cat, h.Packages, h.OperatingSystem, h.OSVersion) {
+				in := pi.Instance
+				in.Cluster, in.Stage, in.Tenant = base.Cluster, base.Stage, base.Tenant
+				add(pi.ID, "", in)
 			}
 		}
 		rows, err := st.CurrentImages(ctx, cl.ID)

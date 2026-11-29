@@ -7,6 +7,11 @@
 #   dev/hosts.sh up     # create/refresh the hosts (re-running rotates their tokens)
 #   dev/hosts.sh down   # remove the dind containers and the local agent (Owl keeps the hosts: delete in the UI)
 #
+# hz-vpn (milestone 17) is Docker inside Ubuntu 24.04 (dev/ubuntu-host.Dockerfile): its own /var/lib/dpkg is
+# real — strongSwan and OpenSSH at 24.04's original versions (Critical: regreSSHion), rclone.org's .deb (a
+# vendor build). Try `docker exec owl-host-hz-vpn sh -c 'apt-get update -qq && apt-get install -y -qq
+# --only-upgrade openssh-server'` and watch it turn green within a couple of minutes.
+#
 # The heavy images (GitLab ≈1.5 GB, Sentry) are stand-ins: busybox tagged with the real names, created but not
 # started — Owl recognizes them by name and version; their scans say "not in a registry", like images built
 # on a host. rclone, nginx and redis are real (small) images, so scans work for them.
@@ -14,6 +19,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 DIND=docker:29.10.1-dind
+UBUNTU_HOST=owl-dev-ubuntu-host:24.04 # dev/ubuntu-host.Dockerfile
 AGENT_IMAGE=${AGENT_IMAGE:-owl-agent:dev}
 NET=owl-hosts
 # Fixed subnet + server address: the hosts' .env files hold this URL, and `make stack-up` (which recreates
@@ -21,7 +27,7 @@ NET=owl-hosts
 SUBNET=172.31.90.0/24
 SERVER_IP=172.31.90.2
 # name:stage — tenant DevOps (the team's infra hosts)
-HOSTS="hz-sentry:live aws-sftp:live aws-sftp-staging:staging aws-gitlab:live"
+HOSTS="hz-sentry:live aws-sftp:live aws-sftp-staging:staging aws-gitlab:live hz-vpn:live"
 LOCAL=dev-mac # this machine's Docker
 TENANT=DevOps
 
@@ -109,21 +115,28 @@ up() {
   agent_tar=$(mktemp -t owl-agent.XXXXXX)
   trap 'rm -f "$agent_tar"' EXIT
   docker save "$AGENT_IMAGE" -o "$agent_tar"
+  docker image inspect $UBUNTU_HOST >/dev/null 2>&1 || docker build -q -t $UBUNTU_HOST -f dev/ubuntu-host.Dockerfile dev >/dev/null
 
   for entry in $HOSTS; do
     name=${entry%%:*} stage=${entry#*:} c=owl-host-${entry%%:*}
     if [[ -z $(docker ps -q -f name="^$c\$") ]]; then
       docker rm -f -v "$c" >/dev/null 2>&1 || true
-      docker run -d --privileged --name "$c" --hostname "$name" --network $NET -e DOCKER_TLS_CERTDIR= "$DIND" dockerd >/dev/null
+      if [[ $name == hz-vpn ]]; then
+        docker run -d --privileged --name "$c" --hostname "$name" --network $NET $UBUNTU_HOST >/dev/null
+      else
+        docker run -d --privileged --name "$c" --hostname "$name" --network $NET -e DOCKER_TLS_CERTDIR= "$DIND" dockerd >/dev/null
+      fi
     fi
     until docker exec "$c" docker info >/dev/null 2>&1; do sleep 1; done
     docker exec -i "$c" docker load -q < "$agent_tar" >/dev/null
     for img in $(standins "$name"); do
       docker exec "$c" sh -c "docker image inspect $img >/dev/null 2>&1 || { mkdir -p /b && echo 'FROM busybox:1.37' > /b/Dockerfile && docker build -q -t $img /b >/dev/null; }"
     done
-    docker exec "$c" mkdir -p /srv/workloads
-    workloads "$name" | docker exec -i "$c" sh -c 'cat > /srv/workloads/compose.yaml'
-    docker exec -w /srv/workloads "$c" docker compose up -d --quiet-pull >/dev/null 2>&1
+    if [[ -n $(workloads "$name") ]]; then
+      docker exec "$c" mkdir -p /srv/workloads
+      workloads "$name" | docker exec -i "$c" sh -c 'cat > /srv/workloads/compose.yaml'
+      docker exec -w /srv/workloads "$c" docker compose up -d --quiet-pull >/dev/null 2>&1
+    fi
     # GitLab is too big to run here: created, not started (a stopped host service — listed, scored).
     [[ $name != aws-gitlab ]] || docker exec -w /srv/workloads "$c" docker compose stop >/dev/null 2>&1
     # A container without Compose (its own workload).

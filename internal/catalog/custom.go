@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"owl/internal/dpkg"
 )
 
 // Components added in the UI (milestone 11) live in the database; Merge combines them with the
@@ -50,6 +52,8 @@ func ValidateCustom(c *Component) error {
 	c.Name = strings.TrimSpace(c.Name)
 	c.GitHub = strings.TrimSpace(c.GitHub)
 	c.EOL = strings.TrimSpace(c.EOL)
+	c.Ubuntu = strings.TrimSpace(c.Ubuntu)
+	ubuntuOnly := len(c.Images) == 0 && c.Ubuntu != "" // apt packages Ubuntu builds: Ubuntu's data is enough
 	switch {
 	case !reID.MatchString(c.ID):
 		return errors.New("id: lowercase letters, digits and '-', up to 63 characters")
@@ -57,11 +61,15 @@ func ValidateCustom(c *Component) error {
 		return fmt.Errorf("id: %q is reserved", c.ID)
 	case c.Name == "" || len([]rune(c.Name)) > maxNameLen || strings.ContainsAny(c.Name, "\r\n\t<>`"):
 		return fmt.Errorf("name: 1–%d characters, no line breaks or <>`", maxNameLen)
-	case len(c.Images) == 0 || len(c.Images) > maxImages:
-		return fmt.Errorf("images: 1–%d image repositories", maxImages)
-	case c.GitHub == "":
+	case len(c.Images)+len(c.Packages) == 0:
+		return errors.New("images or packages: at least one image repository or apt package")
+	case len(c.Images) > maxImages || len(c.Packages) > maxImages:
+		return fmt.Errorf("images, packages: at most %d each", maxImages)
+	case c.Ubuntu != "" && (len(c.Packages) == 0 || !dpkg.ValidName(c.Ubuntu)):
+		return errors.New("ubuntu: the Ubuntu source package of the packages (e.g. nginx), and at least one package")
+	case c.GitHub == "" && !ubuntuOnly:
 		return errors.New("github: the project's repository, e.g. atmoz/sftp — Owl reads releases and advisories there")
-	case !reGitHub.MatchString(c.GitHub):
+	case c.GitHub != "" && !reGitHub.MatchString(c.GitHub):
 		return errors.New("github: owner/repository, e.g. openssh/openssh-portable")
 	case c.EOL != "" && !reEOLSlug.MatchString(c.EOL):
 		return errors.New("eol: an endoflife.date product, e.g. postgresql (or empty)")
@@ -83,6 +91,18 @@ func ValidateCustom(c *Component) error {
 		}
 		seen[n] = true
 		c.Images[i] = n
+	}
+	seenPkg := map[string]bool{}
+	for i, p := range c.Packages {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if !dpkg.ValidName(p) { // these names go to every host agent's watched list
+			return fmt.Errorf("packages: %q is not a Debian package name (lowercase letters, digits, + - .)", p)
+		}
+		if seenPkg[p] {
+			return fmt.Errorf("packages: %s is listed twice", p)
+		}
+		seenPkg[p] = true
+		c.Packages[i] = p
 	}
 	if c.VersionParts == 0 {
 		c.VersionParts = 3
@@ -165,12 +185,17 @@ type CustomState struct {
 func Merge(builtin *Catalog, custom []Component) (*Catalog, []CustomState) {
 	out := &Catalog{InternalRegistries: builtin.InternalRegistries}
 	out.Components = append(out.Components, builtin.Components...)
-	claimed := map[string]string{} // image name -> component id
+	claimed := map[string]string{}  // image name -> component id
+	pkgOwner := map[string]string{} // apt package -> component id
+	builtinPkg := map[string]string{}
 	ids := map[string]bool{}
 	for _, c := range builtin.Components {
 		ids[c.ID] = true
 		for _, r := range c.refs {
 			claimed[r.Name()] = c.ID
+		}
+		for _, p := range c.Packages {
+			builtinPkg[p] = c.ID
 		}
 	}
 	var states []CustomState
@@ -202,10 +227,23 @@ func Merge(builtin *Catalog, custom []Component) (*Catalog, []CustomState) {
 				break
 			}
 		}
+		for _, p := range c.Packages {
+			if st.Replaced != "" || st.Problem != "" {
+				break
+			}
+			if b, ok := builtinPkg[p]; ok {
+				st.Replaced = b // the built-in catalog learned the package: it wins, as for images
+			} else if owner, ok := pkgOwner[p]; ok {
+				st.Problem = "package " + p + " is already claimed by " + owner
+			}
+		}
 		if st.Replaced == "" && st.Problem == "" {
 			st.Active = true
 			for _, r := range c.refs {
 				claimed[r.Name()] = c.ID
+			}
+			for _, p := range c.Packages {
+				pkgOwner[p] = c.ID
 			}
 			ids[c.ID] = true
 			out.Components = append(out.Components, c)

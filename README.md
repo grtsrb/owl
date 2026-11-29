@@ -6,7 +6,8 @@ themselves and more — and tells you what to upgrade first and why.
 
 - A tiny **read-only agent** in each cluster reports which images run where (no Secrets, no write
   access, push-only). On a Docker host the same agent runs behind a socket proxy that only lets it list
-  containers and images, and pushes right after something changes.
+  containers and images, reads the apt packages Owl knows (strongSwan, OpenSSH, OpenZiti …) from the
+  package database mounted read-only, and pushes right after something changes.
 - The **server** maps images to upstream projects, checks release lines, end-of-life dates and
   security advisories, applies your version policy and gives every component a **priority level**
   with plain-language reasons ("CVE-2025-1974 (critical), fixed in 1.11.5").
@@ -65,6 +66,6 @@ caps — invite-only sign-in with passwords or Google, email, Docker Compose/Kub
 Mattermost notifications: weekly digest and alerts, adding catalog components from the UI, and the
 `owl` CLI with personal API tokens and users from a file). Milestone 13 — a much longer built-in
 catalog of common infrastructure tools — is under way. v2 has started: the agent has its own slim image
-(milestone 14), the server scans running images with Trivy (milestone 15) and Docker hosts report like
-clusters (milestone 16); next: pushes on changes for clusters too (16.1) and software installed without
-Docker (17) — roadmap in DESIGN.md.
+(milestone 14), the server scans running images with Trivy (milestone 15), Docker hosts report like
+clusters (milestone 16), clusters push on changes too (16.1), and apt packages on Docker hosts are tracked —
+Ubuntu's own builds against Ubuntu's security fixes (milestone 17). Roadmap in DESIGN.md.

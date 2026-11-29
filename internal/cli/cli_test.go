@@ -167,6 +167,9 @@ func TestReadCommandsAndFailOn(t *testing.T) {
 	if code, out, _ := e.run("", vars, "changes"); code != 0 || !strings.Contains(out, "it-hetzner") {
 		t.Fatalf("changes: %d %s", code, out)
 	}
+	if code, out, _ := e.run("", vars, "changes", "--search", "no-such-image-anywhere"); code != 0 || !strings.Contains(out, "No changes recorded") {
+		t.Fatalf("changes --search (nothing matches): %d %s", code, out)
+	}
 	if code, out, errs := e.run("", vars, "component", "redis"); code != 0 || !strings.Contains(out, "Redis") || !strings.Contains(out, "seed/redis") {
 		t.Fatalf("component: %d %s %s", code, out, errs)
 	}

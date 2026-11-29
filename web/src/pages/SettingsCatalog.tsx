@@ -28,7 +28,7 @@ export default function CatalogComponents() {
     <>
       <Card title="Your components" actions={admin && <button className="btn primary" onClick={() => setDlg({ kind: "new" })}>+ Add component</button>}>
         <p className="subtle" style={{ margin: 0 }}>
-          Software Owl's built-in catalog doesn't know — e.g. an SFTP server. Owl then reads its releases, EOL dates and advisories
+          Software Owl's built-in catalog doesn't know — e.g. an SFTP server, or a package installed with apt on a host. Owl then reads its releases, EOL dates and advisories
           like any other component. A built-in component always takes precedence over one added here.
         </p>
         {custom.error ? <ErrorBox error={custom.error} retry={custom.reload} /> : !custom.data ? <Loading /> : custom.data.length === 0 ? (
@@ -70,7 +70,9 @@ function CustomRow({ v, admin, copied, onEdit, onDelete, onCopy }: {
         </span>
       </div>
       <div className="subtle" style={{ margin: 0 }}>
-        <span className="mono">{(c.images ?? []).join(", ")}</span> · GitHub <a href={`https://github.com/${c.github}`} target="_blank" rel="noreferrer noopener">{c.github}</a>
+        {(c.images ?? []).length > 0 && <span className="mono">{c.images!.join(", ")}</span>}
+        {(c.packages ?? []).length > 0 && <>{(c.images ?? []).length > 0 && " · "}apt <span className="mono">{c.packages!.join(", ")}</span>{c.ubuntu && <> (Ubuntu source <span className="mono">{c.ubuntu}</span>)</>}</>}
+        {c.github && <> · GitHub <a href={`https://github.com/${c.github}`} target="_blank" rel="noreferrer noopener">{c.github}</a></>}
         {c.eol && <> · endoflife.date <span className="mono">{c.eol}</span></>}
         {c.versionPattern && <> · version pattern <span className="mono">{c.versionPattern}</span></>}
       </div>
@@ -129,14 +131,20 @@ function BuiltinCard() {
                         {cl.length > 0 ? `running in ${cl.length === 1 ? "1 cluster" : `${cl.length} clusters`}` : <span className="muted">not running</span>}
                       </span>
                     </td>
-                    <td className="mono small" style={{ overflowWrap: "anywhere", minWidth: 220 }}>{c.source === "cluster" ? "from the cluster's nodes" : c.source === "host" ? "from a Docker host's engine or OS" : (c.images ?? []).map((img) => (
-                      <div key={img}>{img}{c.bundledWith?.[img] && <span className="subtle"> ({builtin.find((b) => b.id === c.bundledWith![img])?.name ?? distroName(c.bundledWith[img])})</span>}</div>
-                    ))}</td>
+                    <td className="mono small" style={{ overflowWrap: "anywhere", minWidth: 220 }}>{c.source === "cluster" ? "from the cluster's nodes" : c.source === "host" ? "from a Docker host's engine or OS" : <>
+                      {(c.images ?? []).map((img) => (
+                        <div key={img}>{img}{c.bundledWith?.[img] && <span className="subtle"> ({builtin.find((b) => b.id === c.bundledWith![img])?.name ?? distroName(c.bundledWith[img])})</span>}</div>
+                      ))}
+                      {(c.packages ?? []).length > 0 && <div title={c.ubuntu ? "Ubuntu's build is checked against Ubuntu's security fixes; a vendor .deb like the images" : "The vendor's .deb, checked like the images"}>
+                        <span className="subtle">apt:</span> {c.packages!.join(", ")}</div>}
+                    </>}</td>
                     <td className="small" style={{ minWidth: 150 }}>
                       {c.github && <div><a href={`https://github.com/${c.github}`} target="_blank" rel="noreferrer noopener">GitHub</a>
                         <div className="subtle mono" style={{ margin: 0, overflowWrap: "anywhere" }}>{c.github}</div></div>}
                       {c.eol && <div><a href={`https://endoflife.date/${encodeURIComponent(c.eol)}`} target="_blank" rel="noreferrer noopener">endoflife.date</a>
                         <span className="subtle mono"> {c.eol}</span></div>}
+                      {c.ubuntu && <div><a href={`https://ubuntu.com/security/cves?package=${encodeURIComponent(c.ubuntu)}`} target="_blank" rel="noreferrer noopener">Ubuntu security</a>
+                        <span className="subtle mono"> {c.ubuntu}</span></div>}
                       {c.osv && <div><a href={`https://osv.dev/list?ecosystem=${encodeURIComponent(c.osv.ecosystem)}&q=${encodeURIComponent(c.osv.name)}`}
                         target="_blank" rel="noreferrer noopener" title={`${c.osv.ecosystem} ${c.osv.name}`}>OSV</a><span className="subtle"> {c.osv.ecosystem}</span></div>}
                     </td>
@@ -159,6 +167,7 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 function toInput(c?: CatalogComponent, image?: string): CustomInput {
   return {
     id: c?.id ?? "", name: c?.name ?? "", images: c?.images ?? (image ? [image] : []), github: c?.github ?? "", eol: c?.eol ?? "",
+    packages: c?.packages ?? [], ubuntu: c?.ubuntu ?? "",
     versionParts: c?.versionParts ?? 3, tagPrefix: c?.tagPrefix ?? "", releaseTagPrefix: c?.releaseTagPrefix ?? "", versionPattern: c?.versionPattern ?? "",
   };
 }
@@ -168,12 +177,14 @@ function ComponentDialog({ initial, image, onClose, onSaved }: { initial?: Catal
   const editing = !!initial;
   const [v, setV] = useState<CustomInput>(toInput(initial, image));
   const [imagesText, setImagesText] = useState(v.images.join("\n"));
+  const [packagesText, setPackagesText] = useState((v.packages ?? []).join(" "));
   const [idTouched, setIdTouched] = useState(editing);
   const [sug, setSug] = useState<Suggestion | null>(null);
   const [preview, setPreview] = useState<{ key: string; p: Preview } | null>(null);
   const w = useWrite();
 
-  const input: CustomInput = { ...v, images: imagesText.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean) };
+  const split = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  const input: CustomInput = { ...v, images: split(imagesText), packages: split(packagesText) };
   const key = JSON.stringify(input);
   const fresh = preview?.key === key;
   const warnings = fresh ? [...(preview!.p.conflict ? [preview!.p.conflict] : []), ...preview!.p.warnings] : [];
@@ -248,12 +259,22 @@ function ComponentDialog({ initial, image, onClose, onSaved }: { initial?: Catal
           </label>
         </div>
         <label className="field">Image repositories <span className="subtle" style={{ fontWeight: 400, display: "inline" }}>one per line, without tag</span>
-          <textarea className="input mono" rows={2} value={imagesText} onChange={(e) => setImagesText(e.target.value)} required />
+          <textarea className="input mono" rows={2} value={imagesText} onChange={(e) => setImagesText(e.target.value)} />
         </label>
         <div className="form-grid">
+          <label className="field">apt packages (optional)
+            <input className="input mono" placeholder="e.g. nginx nginx-common" value={packagesText} onChange={(e) => setPackagesText(e.target.value)} />
+            <span className="subtle" style={{ fontWeight: 400 }}>Installed with apt on Docker hosts. Hosts report them after their next push.</span>
+          </label>
+          <label className="field">Ubuntu source package (if Ubuntu builds it)
+            <input className="input mono" placeholder="e.g. nginx" value={v.ubuntu} onChange={(e) => set({ ubuntu: e.target.value.trim().toLowerCase() })} />
+            <span className="subtle" style={{ fontWeight: 400 }}>Then Ubuntu's build is checked against Ubuntu's security fixes, not the project's releases. <span className="mono">apt-cache showsrc &lt;package&gt;</span> shows it.</span>
+          </label>
+        </div>
+        <div className="form-grid">
           <label className="field">GitHub repository
-            <input className="input mono" placeholder="owner/repo" value={v.github} onChange={(e) => set({ github: e.target.value.trim() })} required />
-            <span className="subtle" style={{ fontWeight: 400 }}>Releases and security advisories are read there.</span>
+            <input className="input mono" placeholder="owner/repo" value={v.github} onChange={(e) => set({ github: e.target.value.trim() })} required={!(input.images.length === 0 && v.ubuntu)} />
+            <span className="subtle" style={{ fontWeight: 400 }}>Releases and security advisories are read there{input.images.length === 0 && v.ubuntu ? " (optional for packages only Ubuntu builds)" : ""}.</span>
           </label>
           <label className="field">endoflife.date product (optional)
             <input className="input mono" placeholder="e.g. postgresql" value={v.eol} onChange={(e) => set({ eol: e.target.value.trim().toLowerCase() })} />
@@ -308,10 +329,11 @@ function PreviewBox({ p }: { p: Preview }) {
         <div className="kv-grid">
           <div><span>Latest stable</span><b>{u.latestStable ?? "—"}</b></div>
           <div><span>Release lines from</span><span>{u.linesSource === "endoflife.date" ? "endoflife.date" : u.linesSource ? "GitHub releases" : "—"}</span></div>
-          <div><span>Security advisories</span><span>{u.advisorySource === "github-repo" ? "GitHub advisories" : u.advisorySource === "osv" ? "OSV" : "none published (no advisory data)"}</span></div>
+          <div><span>Security advisories</span><span>{u.advisorySource === "github-repo" ? "GitHub advisories" : u.advisorySource === "osv" ? "OSV" : u.advisorySource === "ubuntu" ? "Ubuntu's security fixes" : "none published (no advisory data)"}</span></div>
+          {p.ubuntuRecords !== undefined && <div><span>Ubuntu CVE records</span><b>{p.ubuntuRecords}</b></div>}
         </div>
       )}
-      {u && u.lines.length > 0 && (
+      {u && (u.lines?.length ?? 0) > 0 && (
         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           {u.lines.map((l) => <Tag key={l.name} tone={l.eol ? "warn" : "neutral"}>{l.name} → {l.latest}{l.lts ? " LTS" : ""}{l.eol ? " EOL" : l.eolDate ? ` (EOL ${l.eolDate.slice(0, 10)})` : ""}</Tag>)}
         </div>
@@ -342,7 +364,8 @@ function DeleteComponentDialog({ c, onClose, onDeleted }: { c: CatalogComponent;
     <Dialog title={`Delete ${c.name}?`} onClose={w.busy ? undefined : onClose}>
       {err ? <p className="err-text">{err}</p> : !imp ? <Loading /> : (
         <div className="stack">
-          <p style={{ margin: 0 }}>Its images ({(c.images ?? []).join(", ")}) become unrecognized again. Also removed:</p>
+          <p style={{ margin: 0 }}>{(c.images ?? []).length > 0 ? <>Its images ({c.images!.join(", ")}) become unrecognized again{(c.packages ?? []).length > 0 && <>, and hosts stop reporting its packages ({c.packages!.join(", ")})</>}.</>
+            : <>Hosts stop reporting its packages ({(c.packages ?? []).join(", ")}).</>} Also removed:</p>
           <ul style={{ margin: 0 }}>
             <li>{imp.policy ? "its version policy" : "no version policy (none was set)"}</li>
             {imp.overrides.length === 0 ? <li>no overrides (nothing is mapped to it)</li>
@@ -362,7 +385,10 @@ function DeleteComponentDialog({ c, onClose, onDeleted }: { c: CatalogComponent;
 /** A catalog.yaml entry (JSON strings are valid YAML scalars). */
 export function yamlEntry(c: CatalogComponent): string {
   const q = (s: string) => JSON.stringify(s);
-  const lines = [`  - id: ${c.id}`, `    name: ${q(c.name)}`, `    images: [${(c.images ?? []).map(q).join(", ")}]`];
+  const lines = [`  - id: ${c.id}`, `    name: ${q(c.name)}`];
+  if ((c.images ?? []).length > 0) lines.push(`    images: [${c.images!.map(q).join(", ")}]`);
+  if ((c.packages ?? []).length > 0) lines.push(`    packages: [${c.packages!.join(", ")}]`);
+  if (c.ubuntu) lines.push(`    ubuntu: ${c.ubuntu}`);
   if (c.github) lines.push(`    github: ${c.github}`);
   if (c.eol) lines.push(`    eol: ${c.eol}`);
   if (c.versionParts && c.versionParts !== 3) lines.push(`    versionParts: ${c.versionParts}`);

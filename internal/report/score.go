@@ -77,6 +77,8 @@ type Score struct {
 	TemplateLevel Level `json:"templateLevel,omitempty"`
 	// LTSLines: LinesBehind counts LTS releases only (target and running line are both LTS).
 	LTSLines bool `json:"ltsLines,omitempty"`
+	// UbuntuNoFix: Ubuntu's build of a package is affected by CVEs Ubuntu hasn't fixed yet (a note, not a level).
+	UbuntuNoFix int `json:"ubuntuNoFix,omitempty"`
 }
 
 // LinesText: "2 release lines" / "1 LTS release" — how LinesBehind is counted.
@@ -141,6 +143,10 @@ func ScoreInstance(in inventory.Instance, info *upstream.Info, target *policy.Ta
 	defer func() {
 		sort.SliceStable(s.Reasons, func(i, j int) bool { return s.Reasons[i].Level.Rank() > s.Reasons[j].Level.Rank() })
 	}()
+	if in.PackageBuild == inventory.BuildUbuntu {
+		scoreUbuntu(&s, in, info, matches)
+		return s
+	}
 
 	// Unpinned is Medium regardless of upstream data: the fix (pin a version) doesn't depend on it.
 	if in.Status == string(catalog.StatusUnpinned) {
@@ -300,6 +306,55 @@ func ScoreInstance(in inventory.Instance, info *upstream.Info, target *policy.Ta
 		// A host OS on the target's line: the point release is apt's/dnf's job and Owl can't see it.
 	default:
 		s.add(LevelLow, "patch available: %s", target.Version)
+	}
+	return s
+}
+
+// scoreUbuntu: an Ubuntu build of a package is judged only by Ubuntu's security fixes for the host's
+// release (DESIGN.md milestone 17): Ubuntu backports fixes, so upstream lines, EOL and targets would be
+// false alarms. Levels from Ubuntu's priority — critical/high with a fix → Critical, medium → Medium,
+// low/negligible → Low; not fixed yet → a note. Support itself is the OS component's job.
+func scoreUbuntu(s *Score, in inventory.Instance, info *upstream.Info, matches []upstream.Match) {
+	switch {
+	case in.Distro == "":
+		s.add(LevelUnknown, "%s", nonEmpty(in.Reason, "not an Ubuntu release Owl knows"))
+		return
+	case info == nil || !info.UbuntuFetched:
+		s.add(LevelUnknown, "no Ubuntu security data yet")
+		return
+	}
+	noFix := 0
+	for _, m := range matches {
+		if m.NoFix {
+			noFix++
+			continue
+		}
+		s.Advisories = append(s.Advisories, m)
+		id := advisoryLabel(m.Advisory)
+		switch m.Severity {
+		case "critical", "high":
+			s.add(LevelCritical, "%s (%s, Ubuntu), fixed in %s", id, m.Severity, m.RelevantFix)
+		case "medium":
+			s.add(LevelMedium, "%s (medium, Ubuntu), fixed in %s", id, m.RelevantFix)
+		case "low":
+			s.add(LevelLow, "%s (low, Ubuntu), fixed in %s", id, m.RelevantFix)
+		default:
+			s.add(LevelMedium, "%s (not yet rated by Ubuntu), fixed in %s", id, m.RelevantFix)
+		}
+	}
+	s.UbuntuNoFix = noFix
+	if noFix > 0 {
+		note := fmt.Sprintf("%d advisories affect this version and Ubuntu hasn't released a fix yet", noFix)
+		if noFix == 1 {
+			note = "1 advisory affects this version and Ubuntu hasn't released a fix yet"
+		}
+		s.Notes = append(s.Notes, note)
+	}
+}
+
+func nonEmpty(s, def string) string {
+	if s == "" {
+		return def
 	}
 	return s
 }

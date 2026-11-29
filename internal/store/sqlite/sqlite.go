@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -637,6 +638,7 @@ func (d *DB) Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapsho
 
 	var hostInfo string
 	var hostChanges []store.Change
+	packagesChanged := false
 	// The Docker engine or cluster (kube-system UID) this snapshot comes from; "" = an agent before 16.1
 	// (not checked, the known binding stays).
 	sourceID, replaced := snap.Cluster.ID, store.ChangeClusterReplaced
@@ -663,11 +665,21 @@ func (d *DB) Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapsho
 		engineID = sourceID
 	}
 	if store.SourceKind(kind) == store.KindHost && snap.Host != nil {
-		h := snap.Host
+		h := *snap.Host
+		var old snapshot.Host
+		oldOK := !first && json.Unmarshal([]byte(oldHostInfo), &old) == nil
+		pending := h.PackagesPending
+		if pending {
+			// The agent just started (or couldn't read the database this time): keep what the host had.
+			h.Packages, h.PackageDB, h.Watched, h.PackagesPending = old.Packages, old.PackageDB, old.Watched, false
+		}
 		b, _ := json.Marshal(h)
 		hostInfo = string(b)
-		var old snapshot.Host
-		if !first && json.Unmarshal([]byte(oldHostInfo), &old) == nil {
+		if oldOK && !pending && old.PackageDB == "dpkg" && h.PackageDB == "dpkg" {
+			hostChanges = append(hostChanges, store.DiffPackages(old.Packages, h.Packages, old.Watched, h.Watched)...)
+		}
+		packagesChanged = h.PackageDB != old.PackageDB || !slices.Equal(h.Packages, old.Packages)
+		if oldOK {
 			if old.EngineVersion != h.EngineVersion {
 				hostChanges = append(hostChanges, store.Change{Type: store.ChangeEngineVersion, OldValue: old.EngineVersion, NewValue: h.EngineVersion})
 			}
@@ -736,7 +748,7 @@ func (d *DB) Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapsho
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &store.IngestResult{Changes: changes, First: first}, nil
+	return &store.IngestResult{Changes: changes, First: first, PackagesChanged: packagesChanged}, nil
 }
 
 type querier interface {
@@ -767,15 +779,22 @@ func (d *DB) CurrentImages(ctx context.Context, clusterID int64) ([]store.ImageR
 	return currentImages(ctx, d.db, clusterID)
 }
 
-func (d *DB) ListChanges(ctx context.Context, clusterName string, limit int) ([]store.Change, error) {
+func (d *DB) ListChanges(ctx context.Context, clusterName, search string, limit int) ([]store.Change, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	q := changeSelect
+	q := changeSelect + " WHERE 1=1"
 	args := []any{}
 	if clusterName != "" {
-		q += " WHERE c.name=?"
+		q += " AND c.name=?"
 		args = append(args, clusterName)
+	}
+	if search = strings.TrimSpace(search); search != "" {
+		// LIKE is case-insensitive for ASCII in SQLite; % and _ in the search are literal.
+		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(search) + "%"
+		q += ` AND (ch.old_value LIKE ? ESCAPE '\' OR ch.new_value LIKE ? ESCAPE '\' OR ch.workload LIKE ? ESCAPE '\'
+			OR ch.namespace LIKE ? ESCAPE '\' OR ch.container LIKE ? ESCAPE '\')`
+		args = append(args, like, like, like, like, like)
 	}
 	q += " ORDER BY ch.at DESC, ch.id DESC LIMIT ?"
 	args = append(args, limit)

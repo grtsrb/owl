@@ -16,6 +16,8 @@ export const FLAG = {
   inhouseMarked: { text: "in-house (marked)", tone: "info", title: "You marked this image as our own software. Listed, not checked against upstream." },
   unrecognized: { text: "unrecognized", tone: "warn", title: "Not in the catalog, so nothing is checked. Add it as a new component, map it to an existing one, mark it in-house or ignore it (below)." },
   ignored: { text: "ignored", tone: "", title: "You chose to ignore this image. Undo in Settings → Catalog." },
+  aptUbuntu: { text: "apt · Ubuntu", tone: "info", title: "Installed with apt from Ubuntu. Ubuntu backports security fixes, so Owl checks it against Ubuntu's fixes for this release, not the project's own releases. Owl sees what's installed: restart the service after an upgrade." },
+  aptVendor: { text: "apt · vendor", tone: "info", title: "Installed with apt from the project's own repository (no Ubuntu revision in the version), so it's checked like the project's images." },
 } satisfies Record<string, Flag>;
 
 /** What the pods run, one line per image ("nginx:1.33.6: 2/3 ready"), for flag tooltips. */
@@ -47,7 +49,8 @@ export function workloadsFor(cluster: string, report: Report, inv: Inventory): W
       const flags: Flag[] = [];
       if (i.status === "unpinned") flags.push({ ...FLAG.unpinned, title: `${FLAG.unpinned.title} (${i.reason})` });
       if (i.override === "map") flags.push({ ...FLAG.mapped, title: `You mapped ${i.repository} to ${c.name}.` });
-      if (i.desiredReplicas === 0 && (i.kind === "compose" || i.kind === "container")) flags.push(FLAG.stopped);
+      if (i.kind === "package") flags.push(i.packageBuild === "vendor" ? FLAG.aptVendor : FLAG.aptUbuntu);
+      else if (i.desiredReplicas === 0 && (i.kind === "compose" || i.kind === "container")) flags.push(FLAG.stopped);
       else if (i.desiredReplicas === 0 && i.kind !== "CronJob" && i.kind !== "Job") flags.push(FLAG.scaled0);
       const runs = runningText(i);
       if (i.notRolledOut) flags.push({ ...FLAG.notRolledOut, title: `${FLAG.notRolledOut.title}\n${runs}` });

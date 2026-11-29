@@ -139,7 +139,11 @@ func Build(ctx context.Context, in Inputs) (*Report, error) {
 		}
 		for _, inst := range cv.Instances {
 			var matches []upstream.Match
-			if info != nil && inst.Status == string(catalog.StatusIdentified) {
+			switch {
+			case inst.PackageBuild == inventory.BuildUbuntu:
+				// Ubuntu's build: its own security data for the host's release, Debian versions (milestone 17).
+				matches = upstream.UbuntuAdvisoriesFor(info, inst.Distro, inst.Version)
+			case info != nil && inst.Status == string(catalog.StatusIdentified):
 				matches = matchFor(inst.Version)
 			}
 			sc := ScoreInstance(inst, info, cr.Target, matches, in.Now)
@@ -243,8 +247,8 @@ func drift(insts []ScoredInstance, order map[string]int, clusters []store.Cluste
 		running := map[string]bool{}
 		for _, in := range byTenant[tenant] {
 			running[in.Cluster] = true
-			if in.Status != string(catalog.StatusIdentified) {
-				continue
+			if in.Status != string(catalog.StatusIdentified) || in.Kind == inventory.KindPackage {
+				continue // apt packages: each host on its own (DESIGN.md milestone 17), like engine and OS
 			}
 			v, ok := catalog.ParseVersion(in.Version, "")
 			if !ok {

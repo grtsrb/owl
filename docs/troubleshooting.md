@@ -130,6 +130,26 @@ laptop that sleeps, late reports are normal.
 
 ## Data looks wrong
 
+### A host's apt packages are "not visible"
+
+The agent can't read the host's package database. Download the current Compose file
+(`/api/v1/agent/host-compose`, or Settings → Clusters & hosts) — it mounts `/var/lib/dpkg` read-only — and
+`docker compose up -d`. If the database is elsewhere, set `DPKG_DIR` in `.env`. A host without apt (Alpine,
+RHEL, Docker Desktop) reports no packages; that's expected. The agent log says `can't read the package
+database` when the mount exists but the file can't be read.
+
+A package Owl should know but doesn't show: only packages in the catalog are reported (Settings → Catalog;
+add a component with its apt package names), and software installed without apt — a binary copied by an
+install script (rclone's `install.sh`) — is invisible.
+
+### An apt package is "Unknown"
+
+- *only Ubuntu's packages are scored* — the host isn't Ubuntu (Owl reads Ubuntu's security data only).
+- *built from source package X, not Y* — the package comes from another source than the catalog's
+  `ubuntu` entry, so Owl has no Ubuntu data for it.
+- *no Ubuntu security data yet* — the first fetch after the package appeared is still running, or OSV was
+  unreachable (server log: `osv ubuntu`).
+
 ### A component is "Unknown"
 
 No upstream release data yet: the first refresh runs at startup and takes a moment; GitHub may be

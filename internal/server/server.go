@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"owl/internal/auth"
 	"owl/internal/backup"
 	"owl/internal/catalog"
+	"owl/internal/dpkg"
 	"owl/internal/inventory"
 	"owl/internal/notify"
 	"owl/internal/policy"
@@ -315,6 +317,13 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var watched []string
+	if snap.Host != nil {
+		watched = s.cat().WatchedPackages()
+		snap.Host.Packages = keepWatched(snap.Host.Packages, watched)
+		snap.Host.Watched = effectiveWatched(snap.Host.Watched, watched)
+	}
+
 	res, err := s.Store.Ingest(r.Context(), cluster.ID, &snap)
 	if errors.Is(err, store.ErrOtherSource) {
 		if cluster.Kind == store.KindHost {
@@ -334,7 +343,7 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 	accepted = true
 	s.Log.Info("snapshot ingested", "cluster", cluster.Name, "workloads", len(snap.Workloads),
 		"changes", len(res.Changes), "first", res.First, "agent", snap.AgentVersion)
-	if len(res.Changes) > 0 || res.First {
+	if len(res.Changes) > 0 || res.First || res.PackagesChanged {
 		s.kickFetch()     // a component that just started running gets its upstream data now
 		s.kickSummaries() // running versions changed: the upgrades needed may have too
 		s.kickNotify()
@@ -342,7 +351,45 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 	// Every push: a new digest often arrives without a template change (pods restarted after the change was
 	// already reported, or a re-pushed mutable tag). The sync is cheap and idempotent.
 	s.kickScans()
-	writeJSON(w, http.StatusAccepted, map[string]any{"cluster": cluster.Name, "changes": len(res.Changes)})
+	reply := snapshot.IngestReply{Cluster: cluster.Name, Changes: len(res.Changes)}
+	if cluster.Kind == store.KindHost {
+		reply.WatchPackages = &watched
+	}
+	writeJSON(w, http.StatusAccepted, reply)
+}
+
+// effectiveWatched: the names the agent looked for that the server still watches (both filters applied to
+// the packages). A push that doesn't say (nothing read yet) is taken to use the server's list.
+func effectiveWatched(agent, server []string) []string {
+	if agent == nil {
+		return server
+	}
+	out := []string{}
+	for _, n := range agent {
+		if _, ok := slices.BinarySearch(server, n); ok && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// keepWatched drops what the server didn't ask for (a buggy or modified agent must not get a host's whole
+// package list stored — DESIGN.md milestone 17) and entries that aren't valid dpkg data.
+func keepWatched(pkgs []snapshot.Package, watched []string) []snapshot.Package {
+	var out []snapshot.Package
+	seen := map[snapshot.Package]bool{}
+	for _, p := range pkgs {
+		if _, ok := slices.BinarySearch(watched, p.Name); !ok || seen[p] || !dpkg.ValidName(p.Source) {
+			continue
+		}
+		if _, ok := dpkg.ParseVersion(p.Version); !ok || len(p.Version) > 128 {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
 }
 
 // shapeError says why a snapshot doesn't fit the kind of the token's source ("" = it does): a host's token
@@ -501,6 +548,10 @@ type hostJSON struct {
 	// Ubuntu's packages — follows Ubuntu's support (not Docker's)".
 	EngineNote string `json:"engineNote,omitempty"`
 	OSNote     string `json:"osNote,omitempty"`
+	// PackageDB: "dpkg" when the agent reads the host's package database (milestone 17); "" = it doesn't
+	// (an older Compose file or agent, or not a dpkg system). Packages: how many watched packages it reported.
+	PackageDB string `json:"packageDB,omitempty"`
+	Packages  int    `json:"packages,omitempty"`
 }
 
 type refusedJSON struct {
@@ -543,7 +594,12 @@ func (s *Server) clusterImages(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listChanges(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	cs, err := s.Store.ListChanges(r.Context(), r.URL.Query().Get("cluster"), limit)
+	search := r.URL.Query().Get("q")
+	if len(search) > 200 {
+		httpError(w, http.StatusBadRequest, "q: at most 200 characters")
+		return
+	}
+	cs, err := s.Store.ListChanges(r.Context(), r.URL.Query().Get("cluster"), search, limit)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -799,6 +855,8 @@ type versionAdvisories struct {
 	Version    string           `json:"version"`
 	Advisories []upstream.Match `json:"advisories"`
 	Error      string           `json:"error,omitempty"`
+	// Distro: Ubuntu's build of an apt package — Ubuntu's advisories for that release (milestone 17).
+	Distro string `json:"distro,omitempty"`
 }
 
 // componentDetail: where the component runs, upstream info, and advisories per running version.
@@ -826,12 +884,18 @@ func (s *Server) componentDetail(w http.ResponseWriter, r *http.Request) {
 	if view != nil && s.Upstream != nil {
 		seen := map[string]bool{}
 		for _, in := range view.Instances {
-			if in.Version == "" || seen[in.Version] {
-				continue
+			ubuntu := in.PackageBuild == inventory.BuildUbuntu
+			key := in.Version + "\x00" + in.Distro
+			if in.Version == "" || seen[key] || ubuntu && in.Distro == "" {
+				continue // an Ubuntu build Owl can't place (not an Ubuntu host): its reason is on the instance
 			}
-			seen[in.Version] = true
+			seen[key] = true
 			va := versionAdvisories{Version: in.Version, Advisories: []upstream.Match{}}
 			switch {
+			case ubuntu && (info == nil || !info.UbuntuFetched):
+				va.Distro, va.Error = in.Distro, "Ubuntu's security data not loaded yet"
+			case ubuntu:
+				va.Distro, va.Advisories = in.Distro, upstream.UbuntuAdvisoriesFor(info, in.Distro, in.Version)
 			case in.Status == string(catalog.StatusUnpinned):
 				// "redis:7" is some 7.x — matching it as 7.0.0 would invent vulnerabilities.
 				va.Error = "floating/unpinned tag: exact version unknown, advisories not evaluated"
@@ -850,6 +914,11 @@ func (s *Server) componentDetail(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	if info != nil && len(info.Ubuntu) > 0 {
+		cp := *info
+		cp.Ubuntu = nil // matched above per running version; the whole list is long (every CVE, every release)
+		info = &cp
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"component": comp, "inventory": view, "upstream": info, "advisoriesByVersion": advs,

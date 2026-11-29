@@ -94,6 +94,7 @@ owl component coredns              # lines (newest + the ones running), target, 
                                    # (a version reads "1.36.6 (pods run 1.33.6)" when pods lag the template)
 owl clusters
 owl changes --cluster it-hetzner --limit 20
+owl changes --search nginx            # image, version, workload, namespace or container contains "nginx"
 owl unrecognized
 owl vulns                          # image scan results: fixable Critical/High per image, in-house first
 owl vulns --in-house --fail-on critical

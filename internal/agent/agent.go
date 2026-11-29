@@ -58,8 +58,14 @@ func (c Config) Validate() error {
 // endpoint doesn't redirect, and following one could resend the bearer token to another URL
 // (e.g. downgraded to http).
 func NewHTTPClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	// Drop idle connections well before the server does (Owl's closes them after 60 s — its ReadTimeout —
+	// which is exactly the agent's minimum gap between pushes): reusing one the server is closing fails
+	// the push with EOF (Go doesn't retry a POST), seen live with the package follow-up push.
+	t.IdleConnTimeout = 30 * time.Second
 	return &http.Client{
-		Timeout: 30 * time.Second,
+		Transport: t,
+		Timeout:   30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -69,6 +75,12 @@ func NewHTTPClient() *http.Client {
 // Source collects a snapshot: a Kubernetes cluster (Collector) or a Docker host (DockerCollector).
 type Source interface {
 	Collect(ctx context.Context) (*snapshot.Snapshot, error)
+}
+
+// PackageWatcher is a Source that reports installed packages: the server's reply says which ones
+// (milestone 17).
+type PackageWatcher interface {
+	SetWatched(names []string) bool
 }
 
 // Watcher is a Source that can signal changes; the agent then pushes right after them and the regular
@@ -255,6 +267,35 @@ func (a *Agent) push(ctx context.Context, snap *snapshot.Snapshot) error {
 	}
 }
 
+// maxReply bounds the server's answer the agent reads: room for the largest watched list it accepts
+// (maxWatched names of up to 128 characters, quoted, comma-separated) plus the rest of the reply.
+const maxReply = maxWatched*(128+3) + 16<<10
+
+// maxErrorText: how much of a refusal's body goes into an error (a proxy's HTML error page can be large).
+const maxErrorText = 1024
+
+// applyReply hands the watched-package list of an accepted push to the source. A reply without one (an
+// older server) changes nothing.
+func (a *Agent) applyReply(raw []byte) {
+	pw, ok := a.Source.(PackageWatcher)
+	if !ok {
+		return
+	}
+	var r snapshot.IngestReply
+	if err := json.Unmarshal(raw, &r); err != nil {
+		if len(raw) > 0 {
+			a.Log.Warn("can't read the server's reply; keeping the watched packages", "err", err.Error())
+		}
+		return
+	}
+	if r.WatchPackages == nil {
+		return // an older server
+	}
+	if pw.SetWatched(*r.WatchPackages) {
+		a.Log.Info("watched packages updated", "count", len(*r.WatchPackages))
+	}
+}
+
 // retryAfter reads a 429's Retry-After in seconds, capped (a server can't park the agent for long).
 func (a *Agent) retryAfter(h string) time.Duration {
 	capd := a.retryAfterCap
@@ -286,7 +327,7 @@ func (a *Agent) pushOnce(ctx context.Context, url string, body []byte) (retry bo
 		return true, 0, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxReply))
 	msg := raw
 	var e struct {
 		Error string `json:"error"`
@@ -294,8 +335,15 @@ func (a *Agent) pushOnce(ctx context.Context, url string, body []byte) (retry bo
 	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
 		msg = []byte(e.Error) // the server's JSON error: log the sentence, not escaped JSON
 	}
+	if len(msg) > maxErrorText {
+		msg = append(msg[:maxErrorText:maxErrorText], "…"...)
+	}
 	switch {
 	case resp.StatusCode < 300:
+		if len(raw) == maxReply {
+			a.Log.Warn("the server's reply is larger than the agent reads; the watched-package list is ignored", "limit", maxReply)
+		}
+		a.applyReply(raw)
 		return false, 0, nil
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return true, a.retryAfter(resp.Header.Get("Retry-After")), fmt.Errorf("server returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))

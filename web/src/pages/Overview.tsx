@@ -8,7 +8,7 @@ import LevelHelp from "../components/LevelHelp";
 import { DocHelp } from "./Docs";
 import { DOC_HELP } from "../dochelp";
 import { SummaryHeadline } from "../components/Summaries";
-import { LEGEND, needsByCluster, Note, notesFor, paginate, useClusterSelection, usePageSize, useQueryState, worstInstance, type NoteItem } from "../model";
+import { LEGEND, needsByCluster, Note, notesFor, paginate, shortVersion, useClusterSelection, usePageSize, useQueryState, worstInstance, type NoteItem } from "../model";
 import { ago, Card, CountBadges, Empty, ErrorBox, LevelBadge, LevelBar, levelCounts, levelLabel, levelRank, Loading, Pager, useApi, worstLevel } from "../ui";
 
 /** A component as seen through the cluster selection. */
@@ -174,7 +174,12 @@ function ActionCell({ r, perCluster }: { r: Row; perCluster: boolean }) {
     <td className="act-cell">
       <div className="act-text">{r.c.action.text}</div>
       <div className="subtle">{r.c.action.why}</div>
-      {perCluster && needs.length > 0 && <ul className="needs">{needs.map((n) => <li key={n}>{n}</li>)}</ul>}
+      {perCluster && needs.length > 0 && (
+        <ul className="needs" title={needs.length > 3 ? needs.join("\n") : undefined}>
+          {needs.slice(0, 3).map((n) => <li key={n}>{n}</li>)}
+          {needs.length > 3 && <li className="muted">+{needs.length - 3} more</li>}
+        </ul>
+      )}
       {r.notes.length > 0 && <div className="notes">{r.notes.map((n, k) => <Note key={k} n={n} />)}</div>}
     </td>
   );
@@ -186,27 +191,32 @@ function MatrixTable({ rows, cols, onOpen }: { rows: Row[]; cols: Cluster[]; onO
       <table>
         <thead>
           <tr>
-            <th>Component</th>
+            <th>Component and recommended action</th>
             {cols.map((c) => <th key={c.name}><span className="stage">{c.stage}</span>{c.name}</th>)}
-            <th>Recommended action</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.c.id}>
-              <td><button className="rowbtn" onClick={() => onOpen(r.c.id)}><span className={`dot lvl-${r.level}`} aria-hidden />{r.c.name}</button></td>
+              {/* The action sits under the name, so it stays in view however many clusters there are; each
+                  version cell's tooltip says what that cluster needs. */}
+              <td className="mx-comp">
+                <button className="rowbtn" onClick={() => onOpen(r.c.id)}><span className={`dot lvl-${r.level}`} aria-hidden />{r.c.name}</button>
+                <div className="act-text">{r.c.action.text}</div>
+                <div className="subtle">{r.c.action.why}</div>
+                {r.notes.length > 0 && <div className="notes">{r.notes.map((n, k) => <Note key={k} n={n} />)}</div>}
+              </td>
               {cols.map((cl) => {
                 const here = r.insts.filter((i) => i.cluster === cl.name);
-                if (here.length === 0) return <td key={cl.name} className="cell-empty">not running</td>;
+                if (here.length === 0) return <td key={cl.name} className="cell-empty" title="not running">—</td>;
                 const w = worstInstance(here)!;
-                const versions = [...new Set(here.map((i) => i.version || "?"))];
+                const versions = [...new Set(here.map((i) => shortVersion(i.version || "?")))];
                 return (
                   <td key={cl.name} className="cell" title={`${levelLabel[w.score.level]}: ${w.action.text} — ${w.action.why}`}>
                     <span className={`vchip lvl-${w.score.level}`}><span className="dot" aria-hidden />{versions.join(" · ")}</span>
                   </td>
                 );
               })}
-              <ActionCell r={r} perCluster />
             </tr>
           ))}
         </tbody>

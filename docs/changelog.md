@@ -2,6 +2,25 @@
 
 What each milestone shipped. Newest first.
 
+## Apt packages on Docker hosts (milestone 17)
+
+- **Software installed with apt on a Docker host is tracked**: strongSwan, OpenSSH server, OpenZiti (router,
+  controller, tunneler) and rclone are built in; add others in Settings → Catalog (apt packages + Ubuntu
+  source package). Ubuntu only.
+- **Upgrade: download the host Compose file again** (`/api/v1/agent/host-compose`) and `docker compose up -d`
+  — the agent now mounts `/var/lib/dpkg` read-only (`DPKG_DIR` in `.env` if it's elsewhere). Until then the
+  host shows *apt packages: not visible*.
+- Only packages Owl's catalog knows leave the host (name, source package, version); the server tells the agent
+  which, and drops anything else.
+- **Ubuntu's build is judged by Ubuntu's security fixes** (OSV, Ubuntu's priority per CVE) for the host's
+  release — not by upstream releases, which would flag every LTS package as old. Action: **Update with apt**
+  (`apt install --only-upgrade …`, then restart the service). The vendor's own `.deb` (no Ubuntu revision:
+  rclone.org, OpenZiti) is scored like its image.
+- An `apt upgrade` is pushed within about a minute (the agent checks the package database every minute) and
+  shows in Changes (*apt package*).
+- Agents close idle connections after 30 s, so a push exactly 60 s after the previous one no longer hits a
+  connection the server is closing (`EOF`, then a retry).
+
 ## Pushes on changes for clusters (milestone 16.1)
 
 - **Clusters push right after a change**, like hosts: an image changed, a workload added, removed or scaled
