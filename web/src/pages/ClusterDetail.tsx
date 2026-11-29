@@ -198,9 +198,9 @@ function UnrecognizedCard({ cluster, inv, report, onChanged }: { cluster: string
   const components = (catalog.data?.components ?? []).filter((c) => c.source !== "cluster" && c.source !== "host");
 
   return (
-    <Card title={`Unrecognized images (${open.length})`} actions={<span className="subtle">A choice applies to the image in every cluster. Undo it here or in Settings → Catalog.</span>}>
+    <Card title={`Unrecognized images (${open.length})`} actions={<span className="subtle">A choice applies to the image everywhere it runs. Undo it here or in Settings → Catalog.</span>}>
       {!canWrite && <div className="callout info">Only admins can map, mark or ignore images.</div>}
-      {open.length === 0 && <Empty>Every image in this cluster is recognized.</Empty>}
+      {open.length === 0 && <Empty>Every image here is recognized.</Empty>}
       {open.map((u) => {
         const here = u.instances.filter((i) => i.cluster === cluster);
         const elsewhere = new Set(u.instances.filter((i) => i.cluster !== cluster).map((i) => i.cluster)).size;
@@ -210,7 +210,7 @@ function UnrecognizedCard({ cluster, inv, report, onChanged }: { cluster: string
               <div className="mono" style={{ fontWeight: 500, wordBreak: "break-all" }}>{u.repository}</div>
               <div className="subtle">
                 {here.map((i) => `${i.namespace}/${i.workload} (${i.image.split(":").pop()})`).join(", ")}
-                {elsewhere > 0 && ` · also in ${elsewhere} other ${elsewhere === 1 ? "cluster" : "clusters"}`}
+                {elsewhere > 0 && ` · also in ${elsewhere} other ${elsewhere === 1 ? "place" : "places"}`}
               </div>
             </div>
             {canWrite && (
@@ -234,7 +234,7 @@ function UnrecognizedCard({ cluster, inv, report, onChanged }: { cluster: string
       })}
       {decided.length > 0 && (
         <div className="stack">
-          <span className="subtle" style={{ margin: 0 }}>Decided for images in this cluster</span>
+          <span className="subtle" style={{ margin: 0 }}>Decided for images here</span>
           {decided.map((o) => (
             <div key={o.repository} className="list-row">
               <span className="mono grow" style={{ wordBreak: "break-all" }}>{o.repository}</span>

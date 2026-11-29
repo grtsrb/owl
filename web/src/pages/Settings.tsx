@@ -158,17 +158,16 @@ function ClustersTab() {
         {clusters.length === 0 ? <Empty>No clusters or hosts yet. Add a Kubernetes cluster (agent.yaml) or a Docker host (compose.yaml).</Empty> : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Name</th><th>Kind</th><th>Stage</th><th>Tenant</th><th>Version</th><th>Agent</th><th>Status</th><th></th></tr></thead>
+              <thead><tr><th>Name</th><th>Stage</th><th>Tenant</th><th>Version</th><th>Last report</th><th></th></tr></thead>
               <tbody>
                 {clusters.map((c) => (
                   <tr key={c.name}>
-                    <td><Link to={`/clusters/${encodeURIComponent(c.name)}`}><b><SourceIcon kind={c.kind} />{c.name}</b></Link></td>
-                    <td>{c.kind === "host" ? "Docker host" : "Kubernetes"}</td>
+                    <td style={{ whiteSpace: "nowrap" }}><Link to={`/clusters/${encodeURIComponent(c.name)}`}><b><SourceIcon kind={c.kind} />{c.name}</b></Link></td>
                     <td>{c.stage}</td><td>{c.tenant}</td>
-                    <td className="mono">{platformVersion(c) || "—"}</td><td className="mono">{c.agentVersion || "—"}</td>
+                    <td className="mono" style={{ whiteSpace: "nowrap" }} title={c.agentVersion ? `agent ${c.agentVersion}` : undefined}>{platformVersion(c) || "—"}</td>
                     <td><Status c={c} /></td>
                     <td>
-                      <div className="row" style={{ justifyContent: "flex-end", flexWrap: "nowrap" }}>
+                      <div className="row" style={{ justifyContent: "flex-end", gap: 6, minWidth: 150 }}>
                         <button className="btn small" disabled={!canWrite || w.busy} onClick={() => setDlg({ kind: "edit", c })}>Edit</button>
                         <button className="btn small" disabled={!canWrite || w.busy} onClick={() => rotate(c)}>Rotate token</button>
                         <button className="btn small danger" disabled={!canWrite || w.busy} onClick={() => setDlg({ kind: "delete", c })}>Delete</button>
@@ -201,7 +200,7 @@ function Status({ c }: { c: Cluster }) {
   const stale = Date.now() - new Date(c.lastSeenAt).getTime() > 45 * 60 * 1000;
   return (
     <span className="row" style={{ gap: 6 }}>
-      <span className={`dot ${stale ? "lvl-high" : "lvl-ok"}`} aria-hidden />Reported {ago(c.lastSeenAt)}
+      <span style={{ whiteSpace: "nowrap" }}><span className={`dot ${stale ? "lvl-high" : "lvl-ok"}`} aria-hidden /> {ago(c.lastSeenAt)}</span>
       {stale && <Tag tone="warn" title="No report for 45+ minutes (agents push every 15)">stale</Tag>}
       {!stale && c.kind === "host" && (c.events
         ? <Tag tone="ok" title="The agent watches Docker events and pushes right after a change">live</Tag>
