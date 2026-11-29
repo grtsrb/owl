@@ -483,6 +483,10 @@ type hostJSON struct {
 	OSVersion       string `json:"osVersion,omitempty"`
 	KernelVersion   string `json:"kernelVersion,omitempty"`
 	Architecture    string `json:"architecture"`
+	// EngineNote / OSNote: why Owl doesn't score the engine or the OS ("" = it does), e.g. "Docker from
+	// Ubuntu's packages — follows Ubuntu's support (not Docker's)".
+	EngineNote string `json:"engineNote,omitempty"`
+	OSNote     string `json:"osNote,omitempty"`
 }
 
 type refusedJSON struct {

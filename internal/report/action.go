@@ -204,7 +204,7 @@ func scoreAction(in inventory.Instance, sc Score, target *policy.Target, info *u
 		why = append(why, e)
 	}
 	if sc.LinesBehind >= 1 && len(why) < 2 {
-		why = append(why, Plural(sc.LinesBehind, "release line")+" behind")
+		why = append(why, sc.LinesText()+" behind")
 	}
 
 	if target == nil {
@@ -215,7 +215,7 @@ func scoreAction(in inventory.Instance, sc Score, target *policy.Target, info *u
 	if sc.Supported != "" && len(sc.Advisories) == 0 {
 		// Far behind on a line upstream still supports: take its newest patch now, plan the move.
 		why = append(why, sc.Supported, "plan the move to "+target.Version+" ("+target.Policy+")")
-		if lv, ok := catalog.ParseVersion(sc.LatestInLine, ""); okV && ok && lv.Compare(v) > 0 {
+		if lv, ok := catalog.ParseVersion(sc.LatestInLine, ""); okV && ok && lv.Compare(v) > 0 && !in.NoPatch {
 			return Action{ActionPatch, "Patch to " + sc.LatestInLine, strings.Join(why, "; "), sc.LatestInLine}
 		}
 		return Action{ActionPlan, "Plan the move to " + target.Version, strings.Join(why, "; "), target.Version}
@@ -224,6 +224,9 @@ func scoreAction(in inventory.Instance, sc Score, target *policy.Target, info *u
 		to := target.Version
 		if okV && okT && v.Compare(tv) >= 0 {
 			to = sc.LatestInLine // already at/above target: the patch is the newest of its own line
+		}
+		if in.NoPatch {
+			to = "" // a host OS: no patch step Owl could see or recommend (apt/dnf)
 		}
 		if lv, ok := catalog.ParseVersion(to, ""); to == "" || !okV || !ok || lv.Compare(v) <= 0 {
 			// Nothing newer in this line, yet the level isn't OK: EOL line (e.g. a pin on it) or an

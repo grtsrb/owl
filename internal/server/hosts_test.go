@@ -103,6 +103,9 @@ func TestHostSecondEngine(t *testing.T) {
 	if host["otherEngineAt"] == nil {
 		t.Errorf("the refused engine isn't shown: %v", host)
 	}
+	if h := host["host"].(map[string]any); h["engineVersion"] != "29.10.1" || h["engineNote"] != nil || h["osNote"] != nil {
+		t.Errorf("an upstream engine on Ubuntu is scored, no notes: %v", h)
+	}
 	// The first engine keeps working, and the state is still its own.
 	if code := push(t, srv.URL, token, hostSnap("engine-a", map[string]string{"sftp": "rclone/rclone:1.68.2"})); code != http.StatusAccepted {
 		t.Fatalf("first engine again: %d", code)

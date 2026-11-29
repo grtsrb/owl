@@ -125,6 +125,18 @@ func Resolve(sp Spec, lines []upstream.ReleaseLine, now time.Time) (Target, bool
 			// Appended: an earlier note ("no supported LTS line; …") still explains the choice.
 			t.Note = strings.TrimPrefix(t.Note+"; "+fmt.Sprintf("only %d release lines known; using the oldest", len(ls)), "; ")
 		}
+		// Never target an end-of-life line (DESIGN.md "Priority", 2026-11-29): Docker supports only its
+		// newest major, so n-1 would be an EOL line. Take the closest newer line that's still supported;
+		// if every line is EOL, keep the choice (pick notes it).
+		if IsEOL(ls[n], now) {
+			for i := n - 1; i >= 0; i-- {
+				if !IsEOL(ls[i], now) {
+					t.Note = strings.TrimPrefix(t.Note+"; "+fmt.Sprintf("n-%d (%s) is end-of-life, using %s", n, ls[n].Name, ls[i].Name), "; ")
+					n = i
+					break
+				}
+			}
+		}
 		return pick(ls[n])
 	}
 

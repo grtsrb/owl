@@ -137,6 +137,28 @@ with its reasons (e.g. "CVE-2025-1974 (critical), fixed in 1.11.5", "release lin
 "Lines behind" counts release lines as upstream defines them: minors for Kubernetes, but Grafana and
 Redpanda ship a minor roughly monthly, so n-1 is strict there — use per-component policies.
 
+**Three rules agreed 2026-11-29 (milestone 16, Docker hosts)** — found by scoring real endoflife.date data for
+hosts before building; each was wrong advice, not just noise:
+- **No "patch available" for OS components** (Ubuntu, Debian, RHEL, Rocky, Alma, Amazon Linux, Alpine). Docker
+  reports the OS as os-release `VERSION_ID` (`24.04`, `12`, `2023`) — never the point release. Owl would
+  always see Ubuntu 24.04 as "behind 24.04.3" and say "Patch to 24.04.3", but `apt upgrade` does that and Owl
+  can't see whether it happened. So an OS on a supported line is ✅ (the component note says "keep packages
+  updated"); EOL, EOL soon and lines behind still apply. RHEL `9.4` vs `9.9` stays quiet too — a minor release
+  inside a RHEL major is a support-channel question Owl can't judge. Images and Docker Engine keep the rule.
+- **Count LTS lines only, when both the target and the running line are LTS.** Ubuntu 24.04 vs target 26.04
+  was "4 release lines behind" because the interim releases 24.10/25.04/25.10 (9 months of support, not run
+  on servers) were counted. Now it's "1 LTS release behind" (still Medium while 24.04 is supported). General
+  rule: it also changes HAProxy, Prometheus and cert-manager (the other components with LTS lines) — e.g.
+  Prometheus 3.5 LTS vs 3.13 LTS was "8 lines behind", now "1 LTS release behind"; a level drops from High
+  to Medium only for an LTS line 2+ LTS releases behind without lifecycle data. An EOL line is 🔴 either way.
+- **A policy never targets an end-of-life line.** When `n-k` (or the `lts-or-n-k` fallback) lands on an EOL
+  line, the target is the newest *supported* line instead, and the target's note says why. Docker supports
+  only its newest major, so `lts-or-n-1` targeted Docker 28 (EOL since 2026-05-13) and the action read
+  "policy lts-or-n-1 targets it"; now it's "Upgrade to 29.10.1". Levels don't change (an instance on an EOL
+  line is 🔴 regardless) — the target and the action become usable advice. Consequence: every host still on
+  Docker 27 or 28 is 🔴 Critical — honest (27.5.1 matches 5 fixable high-severity Docker advisories). If every
+  line is EOL, the newest one is used, as before, with the note.
+
 Policies (`internal/policy`): `lts-or-n-1` (default), `lts` (falls back to n-1), `latest`, `n-1`,
 `n-2`, `pin:<line or version>` (**per component only** — agreed 2026-11-25: a global pin would make one version every
 component's target; the API refuses it, `effectivePolicy` ignores an old one with a note); stored per scope (`global` or component id), editable via
@@ -791,8 +813,13 @@ image (or the one that does is rejected).
   **standard** support end (no Ubuntu Pro/ESM in use; the action mentions it). The engine is scored **only for
   upstream builds** (`Platform.Name` = "Docker Engine - Community"): a distro package (Ubuntu `docker.io`) gets
   backported fixes, so it shows "Docker from <OS> — follows the OS's support"; Docker Desktop / OrbStack are
-  listed, not scored. If `docker-engine` lines turn out noisy with the supported-line Medium rule, decide with
-  the user — don't change the rule quietly.
+  listed, not scored (OrbStack reports "Docker Engine - Community" too, so the check keys on the OS name);
+  Docker running in a container (`OperatingSystem` "… (containerized)", e.g. dind) reports the container's OS,
+  not the machine's — not scored. `catalog.HostVersions` decides; the reason a part isn't scored is shown on
+  the host. Checked against real data 2026-11-29: Docker supports only its newest major (28 EOL since
+  2026-05-13), and the scoring rules for OS components and LTS lines were adjusted — see "Priority" (three
+  rules agreed 2026-11-29). `docker-engine` GitHub releases are `docker-v29.x` tags in moby/moby (since 29.0
+  moby also tags its Go modules), advisories from moby/moby's GitHub advisories.
 - **Scanning**: the scan digest comes from the image's `RepoDigests` (the entry matching the container's image
   repository), sent as `imageID` like a kubelet image ID; `--platform` from `/info` Architecture (`x86_64` →
   amd64, `aarch64` → arm64); registry logins, egress checks, acceptances unchanged. Checked 2026-11-29
@@ -804,8 +831,11 @@ image (or the one that does is rejected).
   auth failure for a host image with no Docker Hub login → "not found on Docker Hub — built on the host, or a
   private repository (add a login)" rather than a plain auth failure. Self-hosted Sentry builds a few
   `*-self-hosted-local` images, but most of its stack is pulled and shares the release version, so it stays covered.
-- **Catalog**: new built-ins `gitlab` (gitlab-ce/ee), `sentry` (sentry, relay, snuba, symbolicator — one
-  version), `rclone`, `socket-proxy`; more from the Unrecognized list after running on real hosts.
+- **Catalog**: new built-ins `gitlab` (gitlab-ce/ee, tags `19.4.11-ce.0`; endoflife.date `gitlab`; no advisory
+  source — GitLab's advisories live on gitlab.com), `sentry` (sentry, relay, snuba, symbolicator — one CalVer
+  version, released together by getsentry/self-hosted; images on ghcr.io since 2025, Docker Hub kept for older
+  installs; monthly lines → n-1 is strict, noted), `rclone`, `socket-proxy`; more from the Unrecognized list
+  after running on real hosts. Plus the `source: host` components above (8 in all).
 - **Tenants**: as today (managed list, attached to hosts like clusters); the infra hosts use tenant DevOps.
 - **Adding hosts**: UI "Add host" → download the Compose file + a `.env` with the token, `docker compose up -d`;
   or `owl host add <name> --stage … --tenant … --env-file owl-agent.env` (token straight to a file, through the

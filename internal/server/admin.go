@@ -123,6 +123,10 @@ func toClusterJSON(c *store.Cluster) clusterJSON {
 // clusterStatus is toClusterJSON plus what only this server process knows (refused pushes).
 func (s *Server) clusterStatus(c *store.Cluster) clusterJSON {
 	j := toClusterJSON(c)
+	if h := c.Host; h != nil && j.Host != nil {
+		hp := s.cat().HostVersions(h.EngineVersion, h.EnginePlatform, h.OperatingSystem, h.OSVersion)
+		j.Host.EngineNote, j.Host.OSNote = hp.EngineNote, hp.OSNote
+	}
 	if rp := s.pushes.recentRefusals(c.ID, time.Now()); rp != nil {
 		j.RefusedPushes = &refusedJSON{Count: rp.Count, Last: rp.Last}
 	}

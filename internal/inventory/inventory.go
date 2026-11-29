@@ -42,6 +42,9 @@ type Instance struct {
 	// (OnDelete update strategy, paused or stuck rollout).
 	RunningVersions []string `json:"runningVersions,omitempty"`
 	NotRolledOut    bool     `json:"notRolledOut,omitempty"`
+	// NoPatch: a host OS — its version has no patch level, so "patch available" never applies (see
+	// catalog.Identification.NoPatch).
+	NoPatch bool `json:"noPatch,omitempty"`
 }
 
 type ComponentView struct {
@@ -97,12 +100,15 @@ func Build(ctx context.Context, st store.Store, cat *catalog.Catalog) (*Inventor
 	identify := Identifier(cat, ovList)
 
 	add := func(id catalog.Identification, override string, in Instance) {
-		in.Status, in.Reason, in.Override = string(id.Status), id.Reason, override
+		in.Status, in.Reason, in.Override, in.NoPatch = string(id.Status), id.Reason, override, id.NoPatch
 		if id.Ref.Repository != "" {
 			in.Repository = id.Ref.Name()
 		}
 		if id.Version != nil {
 			in.Version = id.Version.String()
+			if id.NoPatch && id.Version.Original != "" {
+				in.Version = id.Version.Original // an OS release as named: "24.04", not "24.4"
+			}
 		}
 		switch id.Status {
 		case catalog.StatusInHouse:
@@ -145,6 +151,13 @@ func Build(ctx context.Context, st store.Store, cat *catalog.Catalog) (*Inventor
 				}
 				in := base
 				in.Image = cl.KubernetesVersion
+				add(id, "", in)
+			}
+		}
+		if h := cl.Host; h != nil {
+			for _, id := range cat.HostVersions(h.EngineVersion, h.EnginePlatform, h.OperatingSystem, h.OSVersion).Versions {
+				in := base
+				in.Image = id.Ref.Raw
 				add(id, "", in)
 			}
 		}
