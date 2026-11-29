@@ -193,7 +193,8 @@ returned. A login is used for one or more prefixes (`scopes`).
 |---|---|
 | `POST /snapshots` | Agent token. Body: a snapshot as the agent sends it (see `owl agent --print`), optionally `Content-Encoding: gzip`. `schemaVersion` must match the server's (currently `1`). Returns `202 {cluster, changes}`. |
 
-The snapshot carries no cluster identity — the server derives it from the token. A Docker host's snapshot
+The token decides which cluster or host a snapshot belongs to. A cluster's snapshot also carries `cluster.id`
+(the `kube-system` namespace UID) — only for the "one token, one cluster" check. A Docker host's snapshot
 has a `host` block (engine version and platform, OS, kernel, architecture, engine ID) and workloads of kind
 `compose` / `container`; a cluster's has Kubernetes data. A snapshot that doesn't fit the token's kind is
 refused (`400`). Other answers: `429` + `Retry-After` — more than one push per 30 s for this cluster or host;

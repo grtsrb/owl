@@ -597,7 +597,7 @@ func (d *DB) RotateToken(ctx context.Context, clusterID int64, hash, prefix stri
 	if err := revokeAll(ctx, tx, clusterID, at); err != nil {
 		return err
 	}
-	// A new token belongs to whichever Docker engine pushes with it first.
+	// A new token belongs to whichever Docker engine or cluster pushes with it first.
 	if _, err := tx.ExecContext(ctx, "UPDATE clusters SET engine_id='', other_engine_id='', other_engine_at=NULL WHERE id=?", clusterID); err != nil {
 		return err
 	}

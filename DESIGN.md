@@ -896,6 +896,9 @@ image (or the one that does is rejected).
 - **One token, one cluster**: the snapshot's `cluster.id` = kube-system UID; the same binding as hosts
   (`engine_id` column, `ErrOtherSource`, 409, takeover after `EngineTakeover`, rotate clears), History
   `cluster_replaced`, UI **second cluster**. No ID (older agent, or no permission) = not checked.
+  Known gap (review, accepted): a token shared by an old agent (no ID) in one cluster and a 16.1 agent in
+  another isn't caught — the old one's pushes are accepted unchecked. Refusing ID-less pushes once bound would
+  break a legitimate agent rollback; documented in security.md ("update all agents").
 - **Timing**: the host numbers (10 s quiet / 60 s max / 60 s gap / 15 min heartbeat; server 30 s gate).
 - Verified live on k3d: an image change was pushed 15 s later; scaling 1 → 2 → 1 pushed nothing.
 

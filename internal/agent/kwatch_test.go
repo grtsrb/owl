@@ -159,7 +159,20 @@ func TestClusterWatchExpired(t *testing.T) {
 	expired := &metav1.Status{Code: 410, Reason: metav1.StatusReasonExpired}
 
 	fakes[0].Error(expired)
+	time.Sleep(50 * time.Millisecond)
+	if !c.Live() {
+		t.Error("a routine expiry isn't an outage: the cluster must stay live while the agent lists again")
+	}
 	expectPush(t, ch, false, "expired, nothing changed")
+	for i := 0; i < 500; i++ { // the second watch is open (after the relist's backoff)
+		mu.Lock()
+		n := calls
+		mu.Unlock()
+		if n == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	// A change the (custom) watch never delivers: only the list after the next expiry sees it.
 	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
@@ -168,7 +181,11 @@ func TestClusterWatchExpired(t *testing.T) {
 	}
 	expectPush(t, ch, false, "change not delivered yet")
 	fakes[1].Error(expired)
-	expectPush(t, ch, true, "changed while the watch was gone")
+	select { // expiring again soon after: the relist comes after a backoff (2 s here)
+	case <-ch:
+	case <-time.After(4 * time.Second):
+		t.Error("changed while the watch was gone: no push signalled")
+	}
 }
 
 // An agent.yaml from before 16.1 has no `watch`: the agent says so once, pushes every interval (not live),
@@ -231,5 +248,45 @@ func TestTerminatingPodsSkipped(t *testing.T) {
 	}
 	if strings.Join(images, ",") != "nginx:1.27.4" {
 		t.Errorf("running %v, want only nginx:1.27.4", images)
+	}
+}
+
+// A watch that ends right after opening (a proxy dropping streams) backs off instead of re-watching in a
+// tight loop against the API server.
+func TestClusterWatchClosedEarly(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cs := fake.NewClientset()
+	var mu sync.Mutex
+	calls := 0
+	cs.PrependWatchReactor("deployments", func(k8stesting.Action) (bool, watch.Interface, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w := watch.NewFake()
+		w.Stop() // closed at once, no error
+		return true, w, nil
+	})
+	c := &Collector{Client: cs, Version: "test"}
+	c.Watch(ctx, func(string, ...any) {})
+	time.Sleep(1500 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if calls > 3 {
+		t.Errorf("%d watch requests in 1.5 s: want a backoff (1 s, 2 s, …)", calls)
+	}
+}
+
+// A DaemonSet is finished when every node that should run it has the new pod — not when the nodes that
+// currently have a pod do (a node between its old and new pod drops out of the current count).
+func TestDaemonSetFinished(t *testing.T) {
+	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "x"},
+		Status: appsv1.DaemonSetStatus{DesiredNumberScheduled: 2, CurrentNumberScheduled: 1, UpdatedNumberScheduled: 1}}
+	if _, fp := fingerprint(ds); !strings.HasSuffix(fp, "rolling") {
+		t.Errorf("node2 between pods: %q, want rolling", fp)
+	}
+	ds.Status.CurrentNumberScheduled, ds.Status.UpdatedNumberScheduled = 2, 2
+	if _, fp := fingerprint(ds); !strings.HasSuffix(fp, "done") {
+		t.Errorf("all updated: %q, want done", fp)
 	}
 }

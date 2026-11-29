@@ -110,25 +110,28 @@ func TestAgentRBAC(t *testing.T) {
 		ResourceNames []string `json:"resourceNames"`
 		Verbs         []string `json:"verbs"`
 	}
-	var role struct {
+	type object struct {
+		Kind  string `json:"kind"`
 		Rules []rule `json:"rules"`
 	}
-	found := false
+	var rules []rule
+	roles := 0
 	for _, doc := range strings.Split(AgentManifest, "\n---") {
-		if !strings.Contains(doc, "kind: ClusterRole\n") {
-			continue
-		}
-		if err := yaml.Unmarshal([]byte(doc), &role); err != nil {
+		var o object // a fresh one per document: every Role / ClusterRole is checked, not only the last
+		if err := yaml.Unmarshal([]byte(doc), &o); err != nil {
 			t.Fatal(err)
 		}
-		found = true
+		if o.Kind == "ClusterRole" || o.Kind == "Role" {
+			roles++
+			rules = append(rules, o.Rules...)
+		}
 	}
-	if !found || len(role.Rules) == 0 {
-		t.Fatal("no ClusterRole in agent.yaml")
+	if roles != 1 || len(rules) == 0 {
+		t.Fatalf("%d roles in agent.yaml, want exactly the one ClusterRole", roles)
 	}
 	allowed := map[string]bool{"get": true, "list": true, "watch": true}
 	got := map[string]string{}
-	for _, r := range role.Rules {
+	for _, r := range rules {
 		for _, v := range r.Verbs {
 			if !allowed[v] {
 				t.Errorf("verb %q on %v: the agent is read-only", v, r.Resources)

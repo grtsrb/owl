@@ -35,7 +35,8 @@ import (
 // fingerprints, so a reconnect signals only if something really changed meanwhile.
 
 // watchForbiddenRetry: how long the agent waits before trying again when the ClusterRole lacks `watch`
-// (an agent.yaml from before 16.1): it pushes every interval meanwhile and says so once per try.
+// (an agent.yaml from before 16.1): it pushes every interval meanwhile and says so once per try (one line
+// for all resources).
 var watchForbiddenRetry = time.Hour
 
 type kresource struct {
@@ -117,7 +118,9 @@ func fingerprint(obj runtime.Object) (key, fp string) {
 		finished := o.Status.UpdateRevision == o.Status.CurrentRevision
 		return key, images(o.Spec.Template.Spec) + "|" + scaled(o.Spec.Replicas) + "|" + done(finished)
 	case *appsv1.DaemonSet:
-		finished := o.Status.UpdatedNumberScheduled >= o.Status.CurrentNumberScheduled
+		// Against the nodes that should run it (like kubectl rollout status): a node whose old pod is gone and
+		// whose new one isn't created yet drops out of CurrentNumberScheduled.
+		finished := o.Status.UpdatedNumberScheduled >= o.Status.DesiredNumberScheduled
 		return key, images(o.Spec.Template.Spec) + "|" + done(finished)
 	case *appsv1.ReplicaSet:
 		if ref := controllerOf(o.OwnerReferences); ref != nil && ref.Kind == "Deployment" {
@@ -157,13 +160,19 @@ func (c *Collector) Watch(ctx context.Context, log func(msg string, args ...any)
 	c.liveMu.Lock()
 	c.liveWant = len(rs)
 	c.liveMu.Unlock()
-	var forbiddenOnce sync.Once
+	// One line per hourly try, not one per resource: all six are refused together.
+	var mu sync.Mutex
+	var lastSaid time.Time
 	for _, r := range rs {
 		go c.follow(ctx, r, signal, func(err error) {
-			forbiddenOnce.Do(func() {
-				log("the agent may not watch the cluster (re-apply agent.yaml for pushes on changes): pushing every interval meanwhile",
-					"resource", r.name, "err", err.Error())
-			})
+			mu.Lock()
+			defer mu.Unlock()
+			if !lastSaid.IsZero() && time.Since(lastSaid) < watchForbiddenRetry/2 {
+				return
+			}
+			lastSaid = time.Now()
+			log("the agent may not watch the cluster (re-apply agent.yaml for pushes on changes): pushing every interval meanwhile",
+				"resource", r.name, "err", err.Error())
 		}, log)
 	}
 	return ch
@@ -176,20 +185,33 @@ func (c *Collector) follow(ctx context.Context, r kresource, signal func(), forb
 	for ctx.Err() == nil {
 		start := time.Now()
 		connected, err := c.followOnce(ctx, r, &known, signal)
-		c.setLive(r.name, false)
 		if ctx.Err() != nil {
 			return
+		}
+		// Only a watch that stayed up a while counts as healthy: one that keeps ending right away (a proxy
+		// dropping streams, resourceVersions that keep expiring) backs off instead of hammering the API server.
+		if connected && time.Since(start) >= streamStable {
+			backoff = time.Second
 		}
 		wait := backoff
 		switch {
 		case apierrors.IsForbidden(err):
+			c.setLive(r.name, false)
 			forbidden(err)
 			wait = watchForbiddenRetry
 		case errors.Is(err, errExpired):
-			wait = 0 // routine (the resourceVersion got too old): list again right away, comparing
-		case connected && time.Since(start) >= streamStable:
-			backoff, wait = time.Second, time.Second
-		case err != nil:
+			// Routine (the resourceVersion got too old): list again and compare — still following, so it
+			// stays live. Right away after a healthy watch, with backoff when it keeps happening.
+			if backoff == time.Second && connected && time.Since(start) >= streamStable {
+				wait = 0
+			} else {
+				backoff = min(backoff*2, 5*time.Minute)
+			}
+		default:
+			c.setLive(r.name, false)
+			if err == nil {
+				err = errors.New("watch ended")
+			}
 			log("watch interrupted, polling until it reconnects", "resource", r.name, "err", err.Error(), "retryIn", backoff.String())
 			backoff = min(backoff*2, 5*time.Minute)
 		}
@@ -203,6 +225,9 @@ func (c *Collector) follow(ctx context.Context, r kresource, signal func(), forb
 
 // errExpired: the watch's resourceVersion is too old (410 Gone): list again.
 var errExpired = errors.New("watch expired")
+
+// errClosedEarly: a watch ended without an error long before its timeout.
+var errClosedEarly = errors.New("the watch closed early")
 
 // followOnce lists the resource (comparing with what was known: a difference signals), then watches from
 // the list's resourceVersion, re-watching after each planned refresh, until an error. connected = the
@@ -239,6 +264,7 @@ func (c *Collector) followOnce(ctx context.Context, r kresource, known *map[stri
 		refresh = max(int64(c.refresh/time.Second), 1)
 	}
 	for ctx.Err() == nil {
+		opened := time.Now()
 		w, err := r.watch(ctx, metav1.ListOptions{ResourceVersion: rv, TimeoutSeconds: &refresh, AllowWatchBookmarks: true})
 		if err != nil {
 			return connected, err
@@ -250,7 +276,11 @@ func (c *Collector) followOnce(ctx context.Context, r kresource, known *map[stri
 		if err != nil {
 			return connected, err
 		}
-		// The server ended the watch (TimeoutSeconds): watch again from where it left off, quietly.
+		// The server ended the watch (TimeoutSeconds): watch again from where it left off, quietly. One that
+		// ended long before that was cut (a proxy, a restarting API server): an error, so follow backs off.
+		if ctx.Err() == nil && time.Since(opened) < time.Duration(refresh)*time.Second/2 {
+			return connected, errClosedEarly
+		}
 	}
 	return connected, nil
 }
