@@ -256,7 +256,8 @@ func TestActionCoversAdvisoryFixes(t *testing.T) {
 }
 
 // Docker hosts each have their own job: they never count as "not running in", and a component that runs on
-// hosts only gets no only_in note. Version drift between hosts (staging → live) still works.
+// hosts only gets no only_in note. Stage comparison: a host only with hosts running the same Compose project
+// and service, never with clusters; engine/OS versions aren't compared.
 func TestDriftOnlyInSkipsHosts(t *testing.T) {
 	order := map[string]int{"staging": 1, "live": 2}
 	seen := now
@@ -266,6 +267,11 @@ func TestDriftOnlyInSkipsHosts(t *testing.T) {
 		{Name: "sftp-stg", Tenant: "T", Kind: store.KindHost, LastSeenAt: &seen},
 		{Name: "sftp", Tenant: "T", Kind: store.KindHost, LastSeenAt: &seen},
 		{Name: "gitlab", Tenant: "T", Kind: store.KindHost, LastSeenAt: &seen},
+	}
+	svc := func(host, stage, project, service, version string) ScoredInstance {
+		in := inst(host, stage, "T", version)
+		in.Namespace, in.Workload = project, service
+		return in
 	}
 	render := func(d []Drift) string {
 		var out []string
@@ -279,10 +285,18 @@ func TestDriftOnlyInSkipsHosts(t *testing.T) {
 		insts []ScoredInstance
 		want  string
 	}{
-		{"hosts only", []ScoredInstance{inst("sftp-stg", "staging", "T", "1.69.1"), inst("sftp", "live", "T", "1.68.2")},
+		{"same Compose project and service", []ScoredInstance{svc("sftp-stg", "staging", "sftp", "rclone", "1.69.1"), svc("sftp", "live", "sftp", "rclone", "1.68.2")},
 			"pending_promotion:sftp-stg,sftp"},
-		{"cluster and a host", []ScoredInstance{inst("k-stg", "staging", "T", "7.2.4"), inst("gitlab", "live", "T", "7.2.4")},
+		{"same image, different jobs", []ScoredInstance{svc("sftp-stg", "staging", "sftp", "nginx", "1.27.3"), svc("gitlab", "live", "sentry", "nginx", "1.25.0")},
+			""},
+		{"same project, other service", []ScoredInstance{svc("sftp-stg", "staging", "sftp", "web", "1.27.3"), svc("sftp", "live", "sftp", "proxy", "1.25.0")},
+			""},
+		{"engine / OS (no workload)", []ScoredInstance{inst("sftp-stg", "staging", "T", "29.10.1"), inst("sftp", "live", "T", "28.5.0")},
+			""},
+		{"a host never compares with a cluster", []ScoredInstance{inst("k-stg", "staging", "T", "7.2.4"), svc("gitlab", "live", "gitlab", "redis", "7.4.0")},
 			"only_in:k-prod"},
+		{"clusters still compare", []ScoredInstance{inst("k-stg", "staging", "T", "7.4.0"), inst("k-prod", "live", "T", "7.2.4"), svc("sftp", "live", "x", "redis", "7.0.0")},
+			"pending_promotion:k-stg,k-prod"},
 	}
 	for _, c := range cases {
 		if got := render(drift(c.insts, order, clusters)); got != c.want {

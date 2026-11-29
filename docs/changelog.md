@@ -24,7 +24,8 @@ What each milestone shipped. Newest first.
 - Built-ins: Docker Engine, 7 OSes, GitLab, Sentry (self-hosted), rclone, socket-proxy.
 - The **Clusters & hosts** page and its Settings tab (renamed in the menu and in Settings) show Kubernetes
   clusters and Docker hosts in two sections.
-- "Not running in …" notes leave Docker hosts out (each host has its own job); version drift between hosts stays.
+- "Not running in …" notes leave Docker hosts out (each host has its own job). Hosts are compared between
+  stages only with hosts running the same Compose project and service, never with clusters.
 - Dev: `make hosts-up` / `hosts-down`.
 
 ## Security: registry names checked by what they resolve to
