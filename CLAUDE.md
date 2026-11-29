@@ -23,9 +23,9 @@ GitOps (Argo/Flux) parked by the user — DESIGN.md "Later". v2 agreed 2026-11-2
 14 slim agent image (done: `-tags owlagent`, Dockerfile `--target agent`) → 15 server-side Trivy image
 scanning (done: `internal/scan`, Vulnerabilities page) → 15.1 registry logins in the UI (Settings → Registries,
 `OWL_SECRET_KEY`) → 15.2 add a login where the scan fails (done: logins reusable
-across prefixes, Add login dialog, Test checks read access, dev GitLab + OpenZiti) → 16 Docker hosts (built on branch
-m16-docker-hosts: `owl agent --docker` behind socket-proxy, event-triggered pushes, host scoring) → 16.1 event pushes
-for clusters → 17 software without Docker.
+across prefixes, Add login dialog, Test checks read access, dev GitLab + OpenZiti) → 16 Docker hosts (done: `owl agent --docker` behind
+socket-proxy, event-triggered pushes, host scoring) → 16.1 event pushes for clusters (done: `internal/agent/kwatch.go`)
+→ 17 software without Docker.
 Keep this file's commands and
 layout in sync as milestones land.
 
@@ -81,8 +81,8 @@ make dev-down
   server). Exit codes: 1 error, bad flags or `--fail-on` hit; 2 only `users plan --detailed-exitcode` drift. A
   saved token is never sent to an `OWL_SERVER` other than the saved one. `cmd/owl/auth.go`
   parses the sign-in env (`OWL_PUBLIC_URL`, `OWL_TRUSTED_PROXIES`, Google, SMTP).
-- `internal/snapshot` — **wire contract** agent → server. Contains no cluster identity (server derives
-  it from the token). Bump `SchemaVersion` on breaking changes. A Docker host's snapshot (milestone 16) has
+- `internal/snapshot` — **wire contract** agent → server. The token decides which cluster or host it is; `cluster.id`
+  (kube-system UID, 16.1) is only for the one-token check. Bump `SchemaVersion` on breaking changes. A Docker host's snapshot (milestone 16) has
   `Host` (engine, OS, arch, engine ID) and workloads of kind `compose`/`container`; `Events` = the agent
   pushes on changes. The server's `shapeError` refuses a snapshot that doesn't fit the token's kind.
 - Docker hosts (milestone 16): a `clusters` row with `kind` = `host` (fixed at creation, `store.NewSource` /
@@ -91,7 +91,7 @@ make dev-down
   `Agent.Run` debounces (10 s quiet / 60 s max / 60 s gap) with the interval as heartbeat; honours 429
   `Retry-After`. `deploy/host/compose.yaml` (embedded, public `GET /api/v1/agent/host-compose`;
   `deploy/embed_test.go` pins the proxy allowlist + hardening). Server: `pushGate` (1 accepted push per source
-  per 30 s, `IngestMinGap`, tests use -1), `store.ErrOtherEngine` (409: a second engine while the known one
+  per 30 s, `IngestMinGap`, tests use -1), `store.ErrOtherSource` (409: a second engine — or, 16.1, cluster — while the known one
   pushed within `EngineTakeover`; rotate clears it). Scoring: `catalog.HostVersions` (docker-engine only for
   `UpstreamEngine` builds; OS components `source: host`, `NoPatch`), report `LTSLines`, policy never targets
   an EOL line. `dev/hosts.sh`.
@@ -99,7 +99,11 @@ make dev-down
   top-level workload (Pod→ReplicaSet→Deployment, Pod→Job→CronJob; pods owned by unknown kinds, e.g.
   operator CRDs, are grouped under that owner). Workload *templates* give the intended image (so
   scaled-to-0 workloads count); pods give what actually runs (several `Running` entries = rollout in
-  progress). `Agent` pushes gzipped JSON with retry on 5xx/429/network errors, never on 4xx.
+  progress); terminating pods are skipped. `Agent` pushes gzipped JSON with retry on 5xx/429/network errors,
+  never on 4xx. `kwatch.go` (16.1): `Collector.Watch` — list + watch (no informer cache) of workloads and nodes,
+  a fingerprint per object (`fingerprint`: images, scaled to 0, rollout finished, node versions — never
+  observedGeneration/availability); relists compare fingerprints. `watch` forbidden = polling, retried hourly.
+  `cluster.id` = kube-system UID → the same one-token binding as hosts (`ErrOtherSource`).
 - `internal/store` — `Store` interface (clusters, user-defined ordered **stages**, **tenants**, catalog
   overrides, settings, history) + `Diff` (pure; history tracks *template* image changes only,
   not replicas/running pods, to avoid noise). First snapshot of a cluster is one `first_snapshot`
@@ -265,7 +269,7 @@ make dev-down
   example Ingress.
 - `deploy/agent/agent.yaml` — namespace, SA, read-only ClusterRole, Deployment (no token). Embedded
   via `deploy/embed.go` and served at `/api/v1/agent/manifest` with the configured image. The
-  ClusterRole must match exactly what `collector.go` lists. The token Secret is generated in the
+  ClusterRole must match exactly what `collector.go` lists and `kwatch.go` watches (`TestAgentRBAC`). The token Secret is generated in the
   browser (never in a URL) — `agentSecretYAML` in `web/src/api.ts`.
 - `dev/seed/seed.sh` — per-cluster version tables; heavy components are scaled to 0.
 

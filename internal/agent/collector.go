@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -24,6 +25,11 @@ import (
 type Collector struct {
 	Client  kubernetes.Interface
 	Version string
+
+	refresh  time.Duration // tests: watch refresh instead of streamRefresh
+	liveMu   sync.Mutex
+	liveWant int             // resources watched (0 = Watch not started)
+	liveSet  map[string]bool // resources whose watch is connected
 }
 
 type ownerKey struct{ kind, namespace, name string }
@@ -40,6 +46,12 @@ func (c *Collector) Collect(ctx context.Context) (*snapshot.Snapshot, error) {
 		return nil, fmt.Errorf("server version: %w", err)
 	}
 	snap.Cluster.KubernetesVersion = sv.GitVersion
+	snap.Events = c.Live()
+	// The cluster's identity for "one token, one cluster": kube-system's UID never changes. Not allowed
+	// (an agent.yaml from before 16.1) or failing = "" — the server then doesn't check.
+	if ns, err := c.Client.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{}); err == nil {
+		snap.Cluster.ID = string(ns.UID)
+	}
 
 	if err := c.collectNodes(ctx, snap); err != nil {
 		return nil, err
@@ -151,6 +163,9 @@ func (c *Collector) Collect(ctx context.Context) (*snapshot.Snapshot, error) {
 		p := obj.(*corev1.Pod)
 		if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
 			return // finished job pods etc. don't represent what's running
+		}
+		if p.DeletionTimestamp != nil {
+			return // terminating: on its way out (a finished rollout's old pods), not what runs from now on
 		}
 		owner := resolveOwner(p, rsOwner, jobOwner)
 		w, ok := workloads[owner]

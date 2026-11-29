@@ -100,3 +100,67 @@ func TestHostCompose(t *testing.T) {
 		}
 	}
 }
+
+// The agent's ClusterRole is what the Kubernetes agent may do: read only (get/list/watch), never Secrets,
+// and the namespaces rule only for kube-system's UID (milestone 16.1).
+func TestAgentRBAC(t *testing.T) {
+	type rule struct {
+		APIGroups     []string `json:"apiGroups"`
+		Resources     []string `json:"resources"`
+		ResourceNames []string `json:"resourceNames"`
+		Verbs         []string `json:"verbs"`
+	}
+	type object struct {
+		Kind  string `json:"kind"`
+		Rules []rule `json:"rules"`
+	}
+	var rules []rule
+	roles := 0
+	for _, doc := range strings.Split(AgentManifest, "\n---") {
+		var o object // a fresh one per document: every Role / ClusterRole is checked, not only the last
+		if err := yaml.Unmarshal([]byte(doc), &o); err != nil {
+			t.Fatal(err)
+		}
+		if o.Kind == "ClusterRole" || o.Kind == "Role" {
+			roles++
+			rules = append(rules, o.Rules...)
+		}
+	}
+	if roles != 1 || len(rules) == 0 {
+		t.Fatalf("%d roles in agent.yaml, want exactly the one ClusterRole", roles)
+	}
+	allowed := map[string]bool{"get": true, "list": true, "watch": true}
+	got := map[string]string{}
+	for _, r := range rules {
+		for _, v := range r.Verbs {
+			if !allowed[v] {
+				t.Errorf("verb %q on %v: the agent is read-only", v, r.Resources)
+			}
+		}
+		for _, res := range r.Resources {
+			switch res {
+			case "secrets", "configmaps", "*":
+				t.Errorf("the agent must not read %q", res)
+			case "namespaces":
+				if strings.Join(r.ResourceNames, ",") != "kube-system" || strings.Join(r.Verbs, ",") != "get" {
+					t.Errorf("namespaces: only get on kube-system, got %+v", r)
+				}
+			}
+			got[res] = strings.Join(r.Verbs, ",")
+		}
+	}
+	// What the collector lists and the watcher follows (internal/agent collector.go, kwatch.go).
+	want := map[string]string{
+		"pods": "get,list", "jobs": "get,list", "namespaces": "get",
+		"nodes": "get,list,watch", "deployments": "get,list,watch", "statefulsets": "get,list,watch",
+		"daemonsets": "get,list,watch", "replicasets": "get,list,watch", "cronjobs": "get,list,watch",
+	}
+	for res, verbs := range want {
+		if got[res] != verbs {
+			t.Errorf("%s: verbs %q, want %q", res, got[res], verbs)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("resources %v, want exactly %v", got, want)
+	}
+}

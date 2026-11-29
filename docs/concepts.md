@@ -34,6 +34,11 @@ share a stage. A stage can only be deleted when no cluster uses it.
 drift: Owl only compares clusters of the **same tenant**. Renaming a tenant renames it on every
 cluster; deleting needs it to be unused.
 
+The agent pushes **right after a change** — an image changed, a workload added, removed, scaled to or from
+0, a rollout finished, a node upgraded — at most once a minute, plus every 15 minutes as a heartbeat.
+Autoscaling (3 → 5 replicas), pod restarts and Jobs don't trigger a push. Settings shows **live**, or
+**polling only** for an agent that may not watch yet (re-apply `agent.yaml`).
+
 > **Why:** environments don't all run the same things, and different teams move at different speeds. Comparing only clusters of the same tenant, along the promotion path you define, keeps drift about real promotion problems instead of differences between teams. Names can't change because the change history and exports refer to them.
 
 ### Docker hosts

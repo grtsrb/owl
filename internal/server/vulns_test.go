@@ -119,7 +119,7 @@ func setupVulnsToken(t *testing.T) (*httptest.Server, *sqlite.DB, *Server, *fake
 
 func waitScans(t *testing.T, s *Server, n int) {
 	t.Helper()
-	for range 400 {
+	for range 2000 { // up to 10 s: the whole suite in parallel can slow the scan worker down a lot
 		if len(s.Scans.Results()) >= n && len(s.Scans.State()) == 0 {
 			return
 		}

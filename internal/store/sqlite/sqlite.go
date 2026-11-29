@@ -597,7 +597,7 @@ func (d *DB) RotateToken(ctx context.Context, clusterID int64, hash, prefix stri
 	if err := revokeAll(ctx, tx, clusterID, at); err != nil {
 		return err
 	}
-	// A new token belongs to whichever Docker engine pushes with it first.
+	// A new token belongs to whichever Docker engine or cluster pushes with it first.
 	if _, err := tx.ExecContext(ctx, "UPDATE clusters SET engine_id='', other_engine_id='', other_engine_at=NULL WHERE id=?", clusterID); err != nil {
 		return err
 	}
@@ -637,25 +637,33 @@ func (d *DB) Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapsho
 
 	var hostInfo string
 	var hostChanges []store.Change
+	// The Docker engine or cluster (kube-system UID) this snapshot comes from; "" = an agent before 16.1
+	// (not checked, the known binding stays).
+	sourceID, replaced := snap.Cluster.ID, store.ChangeClusterReplaced
 	if store.SourceKind(kind) == store.KindHost && snap.Host != nil {
-		h := snap.Host
-		if engineID != "" && h.EngineID != engineID {
-			// Another Docker engine pushes with this host's token. While the known one is still pushing, the
+		sourceID, replaced = snap.Host.EngineID, store.ChangeEngineReplaced
+	}
+	if sourceID != "" {
+		if engineID != "" && sourceID != engineID {
+			// Another engine / cluster pushes with this token. While the known one is still pushing, the
 			// second is refused (the state would flip between two machines); once the known one has been quiet
-			// for EngineTakeover (Docker reinstalled, host replaced), the new engine takes over.
+			// for EngineTakeover (Docker reinstalled, host or cluster replaced), the new one takes over.
 			if last := parseTime(lastSeen); last != nil && at.Sub(*last) < store.EngineTakeover {
 				if _, err := tx.ExecContext(ctx, "UPDATE clusters SET other_engine_id=?, other_engine_at=? WHERE id=?",
-					h.EngineID, at.Format(ts), clusterID); err != nil {
+					sourceID, at.Format(ts), clusterID); err != nil {
 					return nil, err
 				}
 				if err := tx.Commit(); err != nil {
 					return nil, err
 				}
-				return nil, store.ErrOtherEngine
+				return nil, store.ErrOtherSource
 			}
-			hostChanges = append(hostChanges, store.Change{Type: store.ChangeEngineReplaced, OldValue: shortID(engineID), NewValue: shortID(h.EngineID)})
+			hostChanges = append(hostChanges, store.Change{Type: replaced, OldValue: shortID(engineID), NewValue: shortID(sourceID)})
 		}
-		engineID = h.EngineID
+		engineID = sourceID
+	}
+	if store.SourceKind(kind) == store.KindHost && snap.Host != nil {
+		h := snap.Host
 		b, _ := json.Marshal(h)
 		hostInfo = string(b)
 		var old snapshot.Host

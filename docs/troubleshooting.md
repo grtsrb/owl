@@ -88,6 +88,8 @@ kubectl -n owl logs deploy/owl-agent
 | `server rejected snapshot: 400 … unsupported schemaVersion` | Agent and server versions are incompatible — update the older one. |
 | `server rejected snapshot: 413 … snapshot too large` | More than ~100k containers in one cluster; report it. |
 | `forbidden: … cannot list …` | The ClusterRole doesn't match the agent — re-apply the current `agent.yaml`. |
+| `the agent may not watch the cluster (re-apply agent.yaml …)` | An `agent.yaml` from before pushes on changes: the agent works and reports every 15 minutes. Re-apply the current `agent.yaml`. |
+| `server rejected snapshot: 409 … another Kubernetes cluster` | The same token Secret is applied in a second cluster: add that cluster to Owl with its own token. If this cluster was rebuilt, rotate the token (or wait an hour). |
 | `server URL (OWL_SERVER_URL) and token (OWL_TOKEN) are required` | The `owl-agent` Secret is missing or incomplete in namespace `owl` (if the Secret is missing entirely, the pod shows `CreateContainerConfigError`). |
 
 ### A Docker host stays "waiting for the first report"
@@ -103,6 +105,12 @@ On the host, in the agent's directory: `docker compose ps` and `docker compose l
 | `Docker … is too old` | Docker Engine before 20.10 (API 1.41) isn't supported. |
 | `server rejected snapshot: 409 … another Docker engine` | The same `.env` is on a second machine: add that machine as its own host. If Docker on this host was reinstalled, rotate the token (or wait an hour). |
 | `server rejected snapshot: 400 … belongs to a Kubernetes cluster` | A cluster's token in a host's `.env` (or the other way round): add a host and use its token. |
+
+### A cluster says "polling only"
+
+Its agent may not `watch` (an older `agent.yaml`, or an older agent image), so it reports only every 15
+minutes. Update the agent image and re-apply the current `agent.yaml`; the agent log says
+`the agent may not watch the cluster` until then. It retries once an hour.
 
 ### A host says "polling only"
 

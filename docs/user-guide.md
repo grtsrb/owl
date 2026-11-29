@@ -183,8 +183,9 @@ Two tables: **Kubernetes clusters** (with *Download agent.yaml* and *Add cluster
   a link to `compose.yaml`, and the commands to run on the host (see
   [Installation](install.md#4b-connect-a-docker-host)). **Rotate token** for a host: put the new token in its
   `.env` and run `docker compose up -d --force-recreate owl-agent`.
-- **Last report** — when the agent last pushed; for a host also **live** (it pushes on changes) or **polling
-  only**, **second engine** (another machine uses this token) and **pushing too often**.
+- **Last report** — when the agent last pushed, **live** (it pushes on changes) or **polling only** (an older
+  agent or `agent.yaml` for a cluster; Docker's event stream not connected for a host), **second cluster** /
+  **second engine** (another cluster or machine uses this token) and **pushing too often**.
 
 > **Why:** the agent token is stored only as a hash, so Owl can't show it again — if it's lost, rotate it. The token goes into a Secret or `.env` file you download, not into a command, so it never lands in your shell history. Rotating cuts an agent off but keeps the cluster's history; deleting removes everything, which is why the export is offered first.
 

@@ -873,11 +873,34 @@ image (or the one that does is rejected).
   forwards to its internal `trivy server` — one DB, the image never leaves the host. Needs a new authenticated
   endpoint (a security decision).
 
-### Event-triggered pushes for clusters (milestone 16.1)
-- Same trigger model as hosts: a watch on the workload objects (Deployments, StatefulSets, DaemonSets,
-  CronJobs — not pods: Deployment status already moves during a rollout, pod churn from Jobs/HPA would push
-  constantly), same debounce, rate limit and heartbeat. `watch` is added to the ClusterRole (still read-only);
-  old manifests keep polling until re-applied. Plus the token-on-two-clusters check (`kube-system` UID).
+### Event-triggered pushes for clusters (milestone 16.1, agreed 2026-11-29)
+- **What triggers a push**: watches on Deployments, StatefulSets, DaemonSets, CronJobs, ReplicaSets (only those
+  not owned by a Deployment: operators such as Argo Rollouts) and Nodes — not Pods or Jobs (CronJob runs,
+  autoscaling, restarts would push every minute). The agent keeps one fingerprint per object and signals only
+  when it changes: template images; scaled to 0 or back (3 → 5 by an HPA doesn't count); rollout finished
+  (Deployment `updatedReplicas >= replicas`, StatefulSet `updateRevision == currentRevision`, DaemonSet
+  `updatedNumberScheduled >= currentNumberScheduled`); a CronJob suspended; a node's kubelet / OS image /
+  runtime version. Added/deleted objects signal. **Not** `observedGeneration` (found live: scaling bumps the
+  generation, so an autoscaler would flip "finished" twice per change) and not availability (a crash loop
+  would flip it on every restart).
+- **Terminating pods aren't running** (collector): a finished rollout's old pods are on their way out; counting
+  them kept "rollout in progress" until the next push.
+- **How**: plain list + watch per resource with `TimeoutSeconds` = the 10-minute refresh and bookmarks — no
+  client-go informer cache (a copy of every object in memory). After an interruption or a 410 the agent lists
+  again and **compares fingerprints**: a reconnect signals only if something changed meanwhile (better than
+  the host agent's blind signal, which Docker's event replay makes unnecessary there). Stable/backoff as hosts.
+- **RBAC**: `watch` on those six resources (pods and jobs stay `get, list`), `get` on namespaces with
+  `resourceNames: [kube-system]`. Old manifests: `watch` forbidden → one log line, retry hourly, the agent
+  polls; Settings shows **polling only** ("update the agent image and re-apply agent.yaml"). Pinned by
+  `deploy` `TestAgentRBAC`.
+- **One token, one cluster**: the snapshot's `cluster.id` = kube-system UID; the same binding as hosts
+  (`engine_id` column, `ErrOtherSource`, 409, takeover after `EngineTakeover`, rotate clears), History
+  `cluster_replaced`, UI **second cluster**. No ID (older agent, or no permission) = not checked.
+  Known gap (review, accepted): a token shared by an old agent (no ID) in one cluster and a 16.1 agent in
+  another isn't caught — the old one's pushes are accepted unchecked. Refusing ID-less pushes once bound would
+  break a legitimate agent rollback; documented in security.md ("update all agents").
+- **Timing**: the host numbers (10 s quiet / 60 s max / 60 s gap / 15 min heartbeat; server 30 s gate).
+- Verified live on k3d: an image change was pushed 15 s later; scaling 1 → 2 → 1 pushed nothing.
 
 ### Software installed without Docker (milestone 17)
 - E.g. strongSwan/swanctl on an IPsec host. Idea: an optional read-only bind mount of `/var/lib/dpkg/status`

@@ -115,8 +115,9 @@ func (k SourceKind) Valid() bool { return k == KindCluster || k == KindHost }
 // pushed within this time; after that the new one takes over (Docker reinstalled, machine replaced).
 const EngineTakeover = time.Hour
 
-// ErrOtherEngine: a host's token is used by a second Docker engine while the first is still pushing.
-var ErrOtherEngine = errors.New("this token is used by another Docker engine")
+// ErrOtherSource: a token is used by a second Docker engine (host) or a second cluster while the first is
+// still pushing.
+var ErrOtherSource = errors.New("this token is used by another Docker engine or cluster")
 
 // NewSource is a cluster or host to create, with its first agent token (TokenHash "" = none).
 type NewSource struct {
@@ -143,8 +144,9 @@ type Cluster struct {
 	NodeArch string
 	// Host: a Docker host's engine and OS from its last snapshot (nil for clusters and before the first).
 	Host *snapshot.Host
-	// EngineID: the Docker engine this host's token belongs to. OtherEngineID/At: the last push refused
-	// because another engine used the same token ("" / nil = none since the known engine last pushed).
+	// EngineID: the Docker engine (host) or cluster (kube-system UID, milestone 16.1) this token belongs to.
+	// OtherEngineID/At: the last push refused because another engine or cluster used the same token
+	// ("" / nil = none since the known one last pushed).
 	EngineID      string
 	OtherEngineID string
 	OtherEngineAt *time.Time
@@ -177,6 +179,8 @@ const (
 	ChangeEngineVersion  ChangeType = "engine_version_changed"
 	ChangeOSVersion      ChangeType = "os_changed"
 	ChangeEngineReplaced ChangeType = "engine_replaced"
+	// Milestone 16.1: a cluster's token now reports from another cluster (after EngineTakeover).
+	ChangeClusterReplaced ChangeType = "cluster_replaced"
 )
 
 type Change struct {
@@ -505,7 +509,7 @@ type Store interface {
 	ClusterByTokenHash(ctx context.Context, hash string) (*Cluster, error)
 
 	// Ingest replaces the cluster's current state with the snapshot and records changes, atomically.
-	// A host's snapshot from a second Docker engine is refused with ErrOtherEngine (and recorded).
+	// A snapshot from a second Docker engine or cluster is refused with ErrOtherSource (and recorded).
 	Ingest(ctx context.Context, clusterID int64, snap *snapshot.Snapshot) (*IngestResult, error)
 	CurrentImages(ctx context.Context, clusterID int64) ([]ImageRow, error)
 	ListChanges(ctx context.Context, clusterName string, limit int) ([]Change, error)

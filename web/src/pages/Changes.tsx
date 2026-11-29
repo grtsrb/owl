@@ -13,6 +13,7 @@ const typeLabel: Record<string, [string, string]> = {
   engine_version_changed: ["docker engine", "info"],
   os_changed: ["os", "info"],
   engine_replaced: ["new docker engine", "warn"],
+  cluster_replaced: ["new cluster", "warn"],
   first_snapshot: ["first report", "neutral"],
 };
 
