@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
-import { agentSecretYAML, api, ApiError, download, hostEnvFile, platformVersion, useIsAdmin, writeErrorText, type Cluster, type OpsSettings, type ServerSettings } from "../api";
+import { agentSecretYAML, api, ApiError, download, hostEnvFile, useIsAdmin, writeErrorText, type Cluster, type OpsSettings, type ServerSettings } from "../api";
 import { SourceIcon } from "../icons";
 import { paginate, usePageSize } from "../model";
 import { useAppData } from "../App";
@@ -147,40 +147,50 @@ function ClustersTab() {
     if (r) setDlg({ kind: "token", cluster: c.name, source: c.kind, token: r.token, rotated: true });
   }
 
+  // sourceTable: one table per kind (clusters, hosts); versionHead names what the Version column shows.
+  const sourceTable = (list: Cluster[], versionHead: string, empty: string) => list.length === 0 ? <Empty>{empty}</Empty> : (
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>Name</th><th>Stage</th><th>Tenant</th><th>{versionHead}</th><th>Last report</th><th></th></tr></thead>
+        <tbody>
+          {list.map((c) => (
+            <tr key={c.name}>
+              <td style={{ whiteSpace: "nowrap" }}><Link to={`/clusters/${encodeURIComponent(c.name)}`}><b><SourceIcon kind={c.kind} />{c.name}</b></Link></td>
+              <td>{c.stage}</td><td>{c.tenant}</td>
+              <td className="mono" style={{ whiteSpace: "nowrap" }} title={c.agentVersion ? `agent ${c.agentVersion}` : undefined}>{(c.kind === "host" ? c.host?.engineVersion : c.kubernetesVersion) || "—"}</td>
+              <td><Status c={c} /></td>
+              <td>
+                <div className="row" style={{ justifyContent: "flex-end", gap: 6, minWidth: 150 }}>
+                  <button className="btn small" disabled={!canWrite || w.busy} onClick={() => setDlg({ kind: "edit", c })}>Edit</button>
+                  <button className="btn small" disabled={!canWrite || w.busy} onClick={() => rotate(c)}>Rotate token</button>
+                  <button className="btn small danger" disabled={!canWrite || w.busy} onClick={() => setDlg({ kind: "delete", c })}>Delete</button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+
   return (
     <>
-      <Card title="Clusters & hosts" actions={<>
+      <Card title="Kubernetes clusters" actions={<>
         <a className="btn" href={api.agentManifestURL} download="agent.yaml">Download agent.yaml</a>
-        <a className="btn" href={api.hostComposeURL} download="compose.yaml">Download host compose.yaml</a>
         <button className="btn primary" disabled={!canWrite} onClick={() => setDlg({ kind: "add", source: "cluster" })}>+ Add cluster</button>
+      </>}>
+        {sourceTable(clusters.filter((c) => c.kind !== "host"), "Kubernetes",
+          "No Kubernetes clusters yet. Add one, then apply its token Secret and agent.yaml.")}
+      </Card>
+
+      <Card title="Docker hosts" actions={<>
+        <a className="btn" href={api.hostComposeURL} download="compose.yaml">Download host compose.yaml</a>
         <button className="btn primary" disabled={!canWrite} onClick={() => setDlg({ kind: "add", source: "host" })}>+ Add host</button>
       </>}>
-        {clusters.length === 0 ? <Empty>No clusters or hosts yet. Add a Kubernetes cluster (agent.yaml) or a Docker host (compose.yaml).</Empty> : (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Name</th><th>Stage</th><th>Tenant</th><th>Version</th><th>Last report</th><th></th></tr></thead>
-              <tbody>
-                {clusters.map((c) => (
-                  <tr key={c.name}>
-                    <td style={{ whiteSpace: "nowrap" }}><Link to={`/clusters/${encodeURIComponent(c.name)}`}><b><SourceIcon kind={c.kind} />{c.name}</b></Link></td>
-                    <td>{c.stage}</td><td>{c.tenant}</td>
-                    <td className="mono" style={{ whiteSpace: "nowrap" }} title={c.agentVersion ? `agent ${c.agentVersion}` : undefined}>{platformVersion(c) || "—"}</td>
-                    <td><Status c={c} /></td>
-                    <td>
-                      <div className="row" style={{ justifyContent: "flex-end", gap: 6, minWidth: 150 }}>
-                        <button className="btn small" disabled={!canWrite || w.busy} onClick={() => setDlg({ kind: "edit", c })}>Edit</button>
-                        <button className="btn small" disabled={!canWrite || w.busy} onClick={() => rotate(c)}>Rotate token</button>
-                        <button className="btn small danger" disabled={!canWrite || w.busy} onClick={() => setDlg({ kind: "delete", c })}>Delete</button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <Msg msg={w.msg} />
+        {sourceTable(clusters.filter((c) => c.kind === "host"), "Docker Engine",
+          "No Docker hosts yet. Add one, then start the agent with its .env and compose.yaml.")}
       </Card>
+      <Msg msg={w.msg} />
 
       {settings.error ? <ErrorBox error={settings.error} retry={settings.reload} /> : !settings.data ? <Loading /> :
         <AgentSettings initial={settings.data} onSaved={settings.reload} canWrite={canWrite} />}

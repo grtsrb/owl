@@ -16,6 +16,10 @@ cd "$(dirname "$0")/.."
 DIND=docker:29.10.1-dind
 AGENT_IMAGE=${AGENT_IMAGE:-owl-agent:dev}
 NET=owl-hosts
+# Fixed subnet + server address: the hosts' .env files hold this URL, and `make stack-up` (which recreates
+# owl-server) reconnects it at the same address — otherwise a restarted stack silently cuts the hosts off.
+SUBNET=172.31.90.0/24
+SERVER_IP=172.31.90.2
 # name:stage — tenant DevOps (the team's infra hosts)
 HOSTS="hz-sentry:live aws-sftp:live aws-sftp-staging:staging aws-gitlab:live"
 LOCAL=dev-mac # this machine's Docker
@@ -92,9 +96,16 @@ standins() {
 up() {
   docker inspect owl-server >/dev/null 2>&1 || { echo "error: owl-server isn't running — make stack-up first" >&2; exit 1; }
   docker image inspect "$AGENT_IMAGE" >/dev/null 2>&1 || { echo "error: $AGENT_IMAGE not found — make image" >&2; exit 1; }
-  docker network create $NET >/dev/null 2>&1 || true
-  docker network connect $NET owl-server 2>/dev/null || true
-  ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" owl-server)
+  if [[ $(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' $NET 2>/dev/null) != "$SUBNET" ]]; then
+    # An older one without the fixed subnet: detach everything (the hosts are recreated below), then replace it.
+    for c in $(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' $NET 2>/dev/null); do
+      if [[ $c == owl-host-* ]]; then docker rm -f -v "$c" >/dev/null; else docker network disconnect -f $NET "$c" >/dev/null 2>&1 || true; fi
+    done
+    docker network rm $NET >/dev/null 2>&1 || true
+    docker network create --subnet $SUBNET $NET >/dev/null
+  fi
+  docker network connect --ip $SERVER_IP $NET owl-server 2>/dev/null || true # already connected
+  ip=$SERVER_IP
   agent_tar=$(mktemp -t owl-agent.XXXXXX)
   trap 'rm -f "$agent_tar"' EXIT
   docker save "$AGENT_IMAGE" -o "$agent_tar"

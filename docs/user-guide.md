@@ -160,6 +160,9 @@ tenants, Catalog and Version policy read-only, and don't see the admin-only sect
 
 ### Clusters & hosts
 
+Two tables: **Kubernetes clusters** (with *Download agent.yaml* and *Add cluster*) and **Docker hosts** (with
+*Download host compose.yaml* and *Add host*).
+
 - **Add cluster** — name, stage, tenant (you can create a new stage or tenant right there). You get:
   - `agent.yaml` — namespace, read-only RBAC and the agent Deployment, with your agent image filled in
     (set it under *Agent settings* first),

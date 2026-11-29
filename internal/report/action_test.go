@@ -254,3 +254,39 @@ func TestActionCoversAdvisoryFixes(t *testing.T) {
 		t.Errorf("fix within the patch: %+v", a)
 	}
 }
+
+// Docker hosts each have their own job: they never count as "not running in", and a component that runs on
+// hosts only gets no only_in note. Version drift between hosts (staging → live) still works.
+func TestDriftOnlyInSkipsHosts(t *testing.T) {
+	order := map[string]int{"staging": 1, "live": 2}
+	seen := now
+	clusters := []store.Cluster{
+		{Name: "k-stg", Tenant: "T", Kind: store.KindCluster, LastSeenAt: &seen},
+		{Name: "k-prod", Tenant: "T", Kind: store.KindCluster, LastSeenAt: &seen},
+		{Name: "sftp-stg", Tenant: "T", Kind: store.KindHost, LastSeenAt: &seen},
+		{Name: "sftp", Tenant: "T", Kind: store.KindHost, LastSeenAt: &seen},
+		{Name: "gitlab", Tenant: "T", Kind: store.KindHost, LastSeenAt: &seen},
+	}
+	render := func(d []Drift) string {
+		var out []string
+		for _, x := range d {
+			out = append(out, string(x.Kind)+":"+strings.Join(x.Clusters, ","))
+		}
+		return strings.Join(out, " ")
+	}
+	cases := []struct {
+		name  string
+		insts []ScoredInstance
+		want  string
+	}{
+		{"hosts only", []ScoredInstance{inst("sftp-stg", "staging", "T", "1.69.1"), inst("sftp", "live", "T", "1.68.2")},
+			"pending_promotion:sftp-stg,sftp"},
+		{"cluster and a host", []ScoredInstance{inst("k-stg", "staging", "T", "7.2.4"), inst("gitlab", "live", "T", "7.2.4")},
+			"only_in:k-prod"},
+	}
+	for _, c := range cases {
+		if got := render(drift(c.insts, order, clusters)); got != c.want {
+			t.Errorf("%s:\n got  %s\n want %s", c.name, got, c.want)
+		}
+	}
+}
